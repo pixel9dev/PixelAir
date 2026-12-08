@@ -1,0 +1,55 @@
+CREATE TABLE CachedOrder (
+    orderId TEXT NOT NULL PRIMARY KEY,
+    pnrLocator TEXT NOT NULL,
+    flightNumber TEXT NOT NULL,
+    originCode TEXT NOT NULL,
+    destinationCode TEXT NOT NULL,
+    departureIso TEXT NOT NULL,
+    syncState TEXT NOT NULL,
+    orderJson TEXT NOT NULL,
+    updatedAtEpochMs INTEGER NOT NULL
+);
+
+CREATE TABLE CachedBoardingPass (
+    passId TEXT NOT NULL PRIMARY KEY,
+    orderId TEXT NOT NULL UNIQUE,
+    pnrLocator TEXT NOT NULL,
+    flightNumber TEXT NOT NULL,
+    bcbpPayload TEXT NOT NULL,
+    passJson TEXT NOT NULL,
+    issuedAtEpochMs INTEGER NOT NULL
+);
+
+CREATE TABLE RecentSearch (
+    routeKey TEXT NOT NULL PRIMARY KEY,
+    originCode TEXT NOT NULL,
+    destinationCode TEXT NOT NULL,
+    searchedAtEpochMs INTEGER NOT NULL
+);
+
+upsertOrder:
+INSERT OR REPLACE INTO CachedOrder(
+    orderId, pnrLocator, flightNumber, originCode, destinationCode,
+    departureIso, syncState, orderJson, updatedAtEpochMs
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectAllOrders:
+SELECT orderJson FROM CachedOrder ORDER BY updatedAtEpochMs DESC;
+
+selectOrderByReference:
+SELECT orderJson FROM CachedOrder WHERE orderId = ? OR UPPER(pnrLocator) = UPPER(?) LIMIT 1;
+
+upsertBoardingPass:
+INSERT OR REPLACE INTO CachedBoardingPass(
+    passId, orderId, pnrLocator, flightNumber, bcbpPayload, passJson, issuedAtEpochMs
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectBoardingPassByOrderId:
+SELECT passJson FROM CachedBoardingPass WHERE orderId = ? LIMIT 1;
+
+upsertRecentSearch:
+INSERT OR REPLACE INTO RecentSearch(routeKey, originCode, destinationCode, searchedAtEpochMs)
+VALUES (?, ?, ?, ?);
+
+selectRecentSearches:
+SELECT originCode, destinationCode FROM RecentSearch ORDER BY searchedAtEpochMs DESC LIMIT 5;
