@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">بكسل إير</string>
+    <string name="channel_flight_alerts_name">تنبيهات الرحلات والبوابات</string>
+    <string name="channel_flight_alerts_desc">تحديثات جدول الرحلات من Sabre PSS وأرقام البوابات وتذكير تسجيل الوصول.</string>
+</resources>

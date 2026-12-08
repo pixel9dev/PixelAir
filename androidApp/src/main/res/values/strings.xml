@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PixelAir</string>
+    <string name="channel_flight_alerts_name">Flight &amp; Gate Alerts</string>
+    <string name="channel_flight_alerts_desc">Sabre PSS schedule changes, boarding gate updates, and check-in reminders.</string>
+</resources>
