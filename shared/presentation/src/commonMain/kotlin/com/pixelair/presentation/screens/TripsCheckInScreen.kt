@@ -115,8 +115,12 @@ fun TripsCheckInScreen(
                     border = BorderStroke(1.dp, PixelAirColors.OutlineSubtle)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text("${seg.flightNumber} • ${seg.origin.code} → ${seg.destination.code}", style = MaterialTheme.typography.titleLarge)
                                 Text("${strings.accelyaOrderLabel}: ${trip.orderId}", style = MaterialTheme.typography.bodyMedium, color = PixelAirColors.TextSecondary)
                                 Text("${strings.sabrePnrLabel}: ${trip.sabrePnr.pnrLocator} • ${trip.sabrePnr.eTicketNumber}", style = MaterialTheme.typography.bodyMedium, color = PixelAirColors.DeepTeal)
@@ -134,6 +138,8 @@ fun TripsCheckInScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = PixelAirColors.TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }

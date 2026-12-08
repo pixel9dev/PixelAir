@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 
 /**
  * Instrumentation tests verifying WCAG 2.2 AA touch targets (>= 48.dp),
- * TalkBack semantic descriptions, and live Arabic RTL layout switching.
+ * TalkBack semantic descriptions on the aircraft seat map, and live Arabic RTL layout switching.
  */
 @RunWith(AndroidJUnit4::class)
 class PixelAirAccessibilityAndRtlTest {
@@ -38,12 +38,27 @@ class PixelAirAccessibilityAndRtlTest {
             PixelAirApp(store)
         }
 
-        // Toggle Arabic RTL
+        // Toggle Arabic RTL and verify localized search title
         composeRule.onNodeWithText("العربية").performClick()
         composeRule.onNodeWithText("البحث عن الرحلات (NDC 21.3)").assertIsDisplayed()
 
         // Toggle back to English and verify Search CTA meets WCAG 48dp height
         composeRule.onNodeWithText("EN").performClick()
         composeRule.onNodeWithText("Search Flights").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+
+        // Wait for offers from loopback/live BFF, navigate to Seat Map, and assert 48dp seat target & semantics
+        composeRule.waitUntil(timeoutMillis = 8_000) {
+            composeRule.onAllNodesWithText("Economy Super Saver").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onAllNodesWithText("Economy Super Saver")[0].performClick()
+
+        composeRule.waitUntil(timeoutMillis = 8_000) {
+            composeRule.onAllNodesWithContentDescription("Seat 12A", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("Seat 12A", substring = true)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
     }
 }

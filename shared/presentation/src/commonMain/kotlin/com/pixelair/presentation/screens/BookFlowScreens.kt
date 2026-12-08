@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.*
@@ -366,7 +367,9 @@ private fun SeatAndAncillariesStage(
                     onClick = { store.backToSearch() },
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Text("← ${strings.searchFlightsTitle}")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.searchFlightsTitle)
                 }
                 Text(
                     text = state.selectedSeatNumber?.let { "${strings.seatSelected}: $it" } ?: strings.seatAvailable,
@@ -460,7 +463,9 @@ private fun CheckoutStage(
                 onClick = { store.backToSeatSelection() },
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
             ) {
-                Text("← ${strings.seatMapTitle}")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(strings.seatMapTitle)
             }
         }
 
