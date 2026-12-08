@@ -14,6 +14,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
@@ -21,35 +22,50 @@ import kotlin.random.Random
 
 class BffHttpException(val error: BffErrorDto) : Exception(error.detail)
 
+private val SHARED_JSON_CONFIG = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
+private val SENSITIVE_HEADER_REGEX = Regex(
+    """(?i)(authorization|x-api-key|cookie|set-cookie):\s*.*"""
+)
+
+private val SENSITIVE_FIELD_REGEX = Regex(
+    """(?i)"(passportNumber|passcode|otpCode|cavvToken|paymentToken)"\s*:\s*"[^"]*""""
+)
+
 /**
  * Pure KMP Ktor REST client communicating exclusively with the PixelAir BFF middleware.
  * Never holds Sabre EPR/Client Secrets or Accelya API keys.
  */
 class PixelAirBffApiClient(
-    engine: HttpClientEngine,
+    engineProvider: () -> HttpClientEngine,
     val baseUrl: String = defaultBffBaseUrl()
 ) {
-    constructor(baseUrl: String = defaultBffBaseUrl()) : this(createPinnedBffEngine(), baseUrl)
-    private val jsonConfig = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    constructor(engine: HttpClientEngine, baseUrl: String = defaultBffBaseUrl()) :
+        this({ engine }, baseUrl)
 
-    private val client = HttpClient(engine) {
-        install(ContentNegotiation) {
-            json(jsonConfig)
-        }
-        install(HttpTimeout) {
-            connectTimeoutMillis = 2_500
-            requestTimeoutMillis = 10_000
-        }
-        install(Logging) {
-            level = LogLevel.INFO
-            logger = object : Logger {
-                override fun log(message: String) {
-                    // Redact bearer/auth headers if ever present
-                    val safe = message.replace(Regex("(?i)(authorization|x-api-key):.*"), "$1: [REDACTED]")
-                    println("[PixelAir-Ktor] $safe")
+    constructor(baseUrl: String = defaultBffBaseUrl()) :
+        this({ createPinnedBffEngine() }, baseUrl)
+
+    private val client: HttpClient by lazy {
+        HttpClient(engineProvider()) {
+            install(ContentNegotiation) {
+                json(SHARED_JSON_CONFIG)
+            }
+            install(HttpTimeout) {
+                connectTimeoutMillis = 1_200
+                requestTimeoutMillis = 10_000
+            }
+            install(Logging) {
+                level = LogLevel.HEADERS
+                logger = object : Logger {
+                    override fun log(message: String) {
+                        val safeHeaders = SENSITIVE_HEADER_REGEX.replace(message, "$1: [REDACTED]")
+                        val safe = SENSITIVE_FIELD_REGEX.replace(safeHeaders, """"$1":"[REDACTED]"""")
+                        println("[PixelAir-Ktor] $safe")
+                    }
                 }
             }
         }
@@ -69,7 +85,8 @@ class PixelAirBffApiClient(
 
     suspend fun getSeatMap(offerId: String, currency: CurrencyCode): SeatMapResponse =
         execute {
-            client.get("$baseUrl/api/v1/offers/$offerId/seatmap?currency=${currency.name}") {
+            val safeOfferId = offerId.encodeURLPathPart()
+            client.get("$baseUrl/api/v1/offers/$safeOfferId/seatmap?currency=${currency.name}") {
                 header("X-Correlation-Id", correlationId())
             }
         }
@@ -116,14 +133,16 @@ class PixelAirBffApiClient(
 
     suspend fun retrieveOrder(reference: String): BookingOrderDto =
         execute {
-            client.get("$baseUrl/api/v1/orders/$reference") {
+            val safeRef = reference.trim().encodeURLPathPart()
+            client.get("$baseUrl/api/v1/orders/$safeRef") {
                 header("X-Correlation-Id", correlationId())
             }
         }
 
     suspend fun changeSeat(orderId: String, newSeatNumber: String): BookingOrderDto =
         execute {
-            client.patch("$baseUrl/api/v1/orders/$orderId/seats") {
+            val safeOrderId = orderId.trim().encodeURLPathPart()
+            client.patch("$baseUrl/api/v1/orders/$safeOrderId/seats") {
                 header("X-Correlation-Id", correlationId())
                 contentType(ContentType.Application.Json)
                 setBody(SeatChangeRequest(newSeatNumber))
@@ -132,14 +151,16 @@ class PixelAirBffApiClient(
 
     suspend fun acceptReaccommodation(orderId: String): BookingOrderDto =
         execute {
-            client.post("$baseUrl/api/v1/orders/$orderId/reaccommodation/accept") {
+            val safeOrderId = orderId.trim().encodeURLPathPart()
+            client.post("$baseUrl/api/v1/orders/$safeOrderId/reaccommodation/accept") {
                 header("X-Correlation-Id", correlationId())
             }
         }
 
     suspend fun cancelOrder(orderId: String): OrderCancelResponse =
         execute {
-            client.post("$baseUrl/api/v1/orders/$orderId/cancel") {
+            val safeOrderId = orderId.trim().encodeURLPathPart()
+            client.post("$baseUrl/api/v1/orders/$safeOrderId/cancel") {
                 header("X-Correlation-Id", correlationId())
             }
         }
@@ -181,7 +202,7 @@ class PixelAirBffApiClient(
             return response.body()
         }
         val raw = response.bodyAsText()
-        val parsed = runCatching { jsonConfig.decodeFromString<BffErrorDto>(raw) }.getOrNull()
+        val parsed = runCatching { SHARED_JSON_CONFIG.decodeFromString<BffErrorDto>(raw) }.getOrNull()
         throw BffHttpException(
             parsed ?: BffErrorDto(
                 errorCode = "HTTP_${response.status.value}",

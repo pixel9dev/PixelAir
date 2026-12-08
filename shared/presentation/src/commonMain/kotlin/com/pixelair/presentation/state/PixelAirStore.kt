@@ -4,6 +4,8 @@ import com.pixelair.contract.*
 import com.pixelair.domain.*
 import com.pixelair.presentation.PlatformIntegrationBridge
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -99,6 +101,8 @@ class PixelAirStore(
 ) {
     private val _state = MutableStateFlow(PixelAirUiState())
     val state: StateFlow<PixelAirUiState> = _state.asStateFlow()
+    private var searchJob: Job? = null
+    private var seatMapJob: Job? = null
 
     init {
         scope.launch {
@@ -111,13 +115,17 @@ class PixelAirStore(
 
     private fun bootstrapInitialData() {
         scope.launch {
-            val airportsRes = bookingRepository.getAirports()
-            if (airportsRes is AirlineResult.Success) {
-                _state.update { it.copy(airports = airportsRes.data) }
+            coroutineScope {
+                launch {
+                    val airportsRes = bookingRepository.getAirports()
+                    if (airportsRes is AirlineResult.Success) {
+                        _state.update { it.copy(airports = airportsRes.data) }
+                    }
+                }
+                launch { refreshTrips() }
+                launch { refreshLoyalty() }
+                launch { searchFlightsInternal() }
             }
-            refreshTrips()
-            refreshLoyalty()
-            searchFlightsInternal()
             refreshTraces()
         }
     }
@@ -166,7 +174,8 @@ class PixelAirStore(
     }
 
     fun searchFlights() {
-        scope.launch { searchFlightsInternal() }
+        searchJob?.cancel()
+        searchJob = scope.launch { searchFlightsInternal() }
     }
 
     private suspend fun searchFlightsInternal() {
@@ -204,7 +213,8 @@ class PixelAirStore(
     }
 
     fun selectOfferAndFare(offer: FlightOfferDto, fare: FareOptionDto) {
-        scope.launch {
+        seatMapJob?.cancel()
+        seatMapJob = scope.launch {
             _state.update {
                 it.copy(
                     isLoading = true,
@@ -309,6 +319,23 @@ class PixelAirStore(
     fun startPaymentAuthorization() {
         val current = _state.value
         val priced = current.pricedOffer ?: return
+        val pax = current.passengerInput
+        if (pax.firstName.isBlank() || pax.lastName.isBlank() || pax.passportNumber.trim().length < 4) {
+            _state.update {
+                it.copy(
+                    error = BffErrorDto(
+                        errorCode = "INVALID_PASSENGER_FORM",
+                        httpStatus = 400,
+                        title = "Complete Passenger Details",
+                        detail = "First name, last name, and passport/ID (min 4 chars) are required.",
+                        retryable = false,
+                        correlationId = "LOCAL-CHECK",
+                        suggestedAction = "Fill in passenger information before 3DS verification."
+                    )
+                )
+            }
+            return
+        }
         scope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
             val initRes = bookingRepository.initiateThreeDs(

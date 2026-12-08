@@ -2,6 +2,8 @@ package com.pixelair.network
 
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import okhttp3.CertificatePinner
 import java.util.concurrent.TimeUnit
 
@@ -26,3 +28,5 @@ actual fun createPinnedBffEngine(): HttpClientEngine {
 }
 
 actual fun defaultBffBaseUrl(): String = "http://10.0.2.2:8080"
+
+actual val ioDispatcher: CoroutineDispatcher = Dispatchers.IO

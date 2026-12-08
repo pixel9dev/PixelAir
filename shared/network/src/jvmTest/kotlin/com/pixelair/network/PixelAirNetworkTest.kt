@@ -11,6 +11,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -46,7 +47,7 @@ class PixelAirNetworkTest {
 
         val apiClient = PixelAirBffApiClient(engine = mockEngine, baseUrl = "https://api.pixelair.example")
         val cache = OfflineBookingCache(DatabaseDriverFactory(inMemory = true))
-        val repo = AirlineBookingRepositoryImpl(apiClient, cache)
+        val repo = AirlineBookingRepositoryImpl(apiClient, cache, dispatcher = StandardTestDispatcher(testScheduler))
         repo.setTransportMode(TransportMode.LIVE_BFF_HTTP)
 
         val result = repo.priceOffer(OfferPriceRequest("OFFER-1", "OI-1"))
@@ -79,7 +80,7 @@ class PixelAirNetworkTest {
         cache.saveOrder(offlineOrder)
 
         val failingEngine = MockEngine { error("Airplane mode") }
-        val repo = AirlineBookingRepositoryImpl(PixelAirBffApiClient(failingEngine), cache)
+        val repo = AirlineBookingRepositoryImpl(PixelAirBffApiClient(failingEngine), cache, dispatcher = StandardTestDispatcher(testScheduler))
         repo.setTransportMode(TransportMode.LIVE_BFF_HTTP)
 
         val result = repo.retrieveOrder("OFF99Z")

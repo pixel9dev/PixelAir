@@ -3,19 +3,28 @@ package com.pixelair.network
 import com.pixelair.contract.*
 import com.pixelair.database.OfflineBookingCache
 import com.pixelair.domain.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.datetime.Clock
+import kotlin.concurrent.Volatile
 
 /**
  * Coordinates Live Ktor BFF HTTP calls, seamless In-Process Loopback Sandbox fallback,
  * and offline-first SQLDelight caching for unstable airport/in-flight connectivity.
+ * All network and SQLite work is dispatched off the UI main thread via [dispatcher].
  */
 class AirlineBookingRepositoryImpl(
     private val apiClient: PixelAirBffApiClient,
     private val cache: OfflineBookingCache,
-    private val loopback: InProcessBffLoopbackEngine = InProcessBffLoopbackEngine()
+    loopbackProvider: () -> InProcessBffLoopbackEngine = { InProcessBffLoopbackEngine() },
+    private val dispatcher: CoroutineDispatcher = ioDispatcher
 ) : AirlineBookingRepository, LoyaltyRepository {
+
+    private val loopback by lazy(loopbackProvider)
 
     private val _transportSnapshot = MutableStateFlow(
         TransportSnapshot(
@@ -26,7 +35,11 @@ class AirlineBookingRepositoryImpl(
     )
     override val transportSnapshot: Flow<TransportSnapshot> = _transportSnapshot.asStateFlow()
 
+    @Volatile
+    private var fallbackCooldownUntilMs: Long = 0L
+
     override fun setTransportMode(mode: TransportMode) {
+        fallbackCooldownUntilMs = 0L
         _transportSnapshot.value = _transportSnapshot.value.copy(mode = mode)
     }
 
@@ -37,7 +50,9 @@ class AirlineBookingRepositoryImpl(
         )
 
     override suspend fun searchFlights(request: AirShoppingRequest): AirlineResult<AirShoppingResponse> {
-        cache.saveRecentSearch(request.origin, request.destination)
+        withContext(dispatcher) {
+            cache.saveRecentSearch(request.origin, request.destination)
+        }
         return executeWithPolicy(
             remote = { apiClient.searchFlights(request) },
             local = { loopback.searchFlights(request) }
@@ -74,7 +89,7 @@ class AirlineBookingRepositoryImpl(
             local = { loopback.createOrder(request) }
         )
         if (result is AirlineResult.Success) {
-            cache.saveOrder(result.data)
+            withContext(dispatcher) { cache.saveOrder(result.data) }
         }
         return result
     }
@@ -86,11 +101,11 @@ class AirlineBookingRepositoryImpl(
         )
         return when (result) {
             is AirlineResult.Success -> {
-                cache.saveOrders(result.data)
+                withContext(dispatcher) { cache.saveOrders(result.data) }
                 result
             }
             is AirlineResult.Failure -> {
-                val offline = cache.getAllOrders()
+                val offline = withContext(dispatcher) { cache.getAllOrders() }
                 if (offline.isNotEmpty()) {
                     updateProvenance(DataProvenance.OFFLINE_SQLDELIGHT_CACHE)
                     AirlineResult.Success(offline, DataProvenance.OFFLINE_SQLDELIGHT_CACHE)
@@ -108,11 +123,11 @@ class AirlineBookingRepositoryImpl(
         )
         return when (result) {
             is AirlineResult.Success -> {
-                cache.saveOrder(result.data)
+                withContext(dispatcher) { cache.saveOrder(result.data) }
                 result
             }
             is AirlineResult.Failure -> {
-                val cached = cache.findOrderByReference(reference)
+                val cached = withContext(dispatcher) { cache.findOrderByReference(reference) }
                 if (cached != null) {
                     updateProvenance(DataProvenance.OFFLINE_SQLDELIGHT_CACHE)
                     AirlineResult.Success(cached, DataProvenance.OFFLINE_SQLDELIGHT_CACHE)
@@ -129,7 +144,7 @@ class AirlineBookingRepositoryImpl(
             local = { loopback.changeSeat(orderId, newSeatNumber) }
         )
         if (result is AirlineResult.Success) {
-            cache.saveOrder(result.data)
+            withContext(dispatcher) { cache.saveOrder(result.data) }
         }
         return result
     }
@@ -140,7 +155,7 @@ class AirlineBookingRepositoryImpl(
             local = { loopback.acceptReaccommodation(orderId) }
         )
         if (result is AirlineResult.Success) {
-            cache.saveOrder(result.data)
+            withContext(dispatcher) { cache.saveOrder(result.data) }
         }
         return result
     }
@@ -151,8 +166,10 @@ class AirlineBookingRepositoryImpl(
             local = { loopback.cancelOrder(orderId) }
         )
         if (result is AirlineResult.Success) {
-            cache.findOrderByReference(orderId)?.let { cached ->
-                cache.saveOrder(cached.copy(syncState = OrderSyncState.CANCELLED))
+            withContext(dispatcher) {
+                cache.findOrderByReference(orderId)?.let { cached ->
+                    cache.saveOrder(cached.copy(syncState = OrderSyncState.CANCELLED))
+                }
             }
         }
         return result
@@ -164,16 +181,18 @@ class AirlineBookingRepositoryImpl(
             local = { loopback.checkIn(request) }
         )
         if (result is AirlineResult.Success) {
-            cache.saveBoardingPass(result.data)
-            cache.findOrderByReference(result.data.orderId)?.let { cached ->
-                cache.saveOrder(cached.copy(syncState = OrderSyncState.CHECKED_IN, boardingPassAvailable = true))
+            withContext(dispatcher) {
+                cache.saveBoardingPass(result.data)
+                cache.findOrderByReference(result.data.orderId)?.let { cached ->
+                    cache.saveOrder(cached.copy(syncState = OrderSyncState.CHECKED_IN, boardingPassAvailable = true))
+                }
             }
         }
         return result
     }
 
     override suspend fun getCachedBoardingPass(orderId: String): BoardingPassDto? =
-        cache.getBoardingPass(orderId)
+        withContext(dispatcher) { cache.getBoardingPass(orderId) }
 
     override suspend fun getGoogleWalletPass(passId: String, orderId: String): AirlineResult<GoogleWalletPassResponse> =
         executeWithPolicy(
@@ -181,8 +200,8 @@ class AirlineBookingRepositoryImpl(
             local = { loopback.getGoogleWalletPass(orderId) }
         )
 
-    override suspend fun getRecentTraces(): List<BffTraceEventDto> {
-        return when (_transportSnapshot.value.mode) {
+    override suspend fun getRecentTraces(): List<BffTraceEventDto> = withContext(dispatcher) {
+        when (_transportSnapshot.value.mode) {
             TransportMode.EMBEDDED_LOOPBACK -> loopback.getRecentTraces()
             TransportMode.LIVE_BFF_HTTP -> runCatching { apiClient.getRecentTraces() }.getOrDefault(emptyList())
             TransportMode.AUTO_LIVE_WITH_FALLBACK -> {
@@ -196,7 +215,7 @@ class AirlineBookingRepositoryImpl(
     }
 
     override suspend fun getRecentSearchRoutes(): List<Pair<String, String>> =
-        cache.getRecentSearches()
+        withContext(dispatcher) { cache.getRecentSearches() }
 
     override suspend fun login(membershipNumber: String, passcode: String): AirlineResult<LoyaltyProfileDto> =
         executeWithPolicy(
@@ -211,22 +230,28 @@ class AirlineBookingRepositoryImpl(
         )
 
     private suspend inline fun <T> executeWithPolicy(
-        remote: () -> T,
-        local: () -> T
-    ): AirlineResult<T> {
+        crossinline remote: suspend () -> T,
+        crossinline local: () -> T
+    ): AirlineResult<T> = withContext(dispatcher) {
         val mode = _transportSnapshot.value.mode
-        if (mode == TransportMode.EMBEDDED_LOOPBACK) {
-            return runLocal(local)
+        val nowMs = Clock.System.now().toEpochMilliseconds()
+        if (mode == TransportMode.EMBEDDED_LOOPBACK ||
+            (mode == TransportMode.AUTO_LIVE_WITH_FALLBACK && nowMs < fallbackCooldownUntilMs)
+        ) {
+            return@withContext runLocal(local)
         }
-        return try {
+        try {
             val data = remote()
+            fallbackCooldownUntilMs = 0L
             updateProvenance(DataProvenance.LIVE_BFF_HTTP)
             AirlineResult.Success(data, DataProvenance.LIVE_BFF_HTTP)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (httpErr: BffHttpException) {
-            // Preserve business/domain errors returned by the real BFF!
             AirlineResult.Failure(httpErr.error)
         } catch (networkErr: Throwable) {
             if (mode == TransportMode.AUTO_LIVE_WITH_FALLBACK) {
+                fallbackCooldownUntilMs = Clock.System.now().toEpochMilliseconds() + 15_000L
                 runLocal(local)
             } else {
                 AirlineResult.Failure(
