@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<stl19:GetReservationRS xmlns:stl19="http://webservices.sabre.com/pnrbuilder/v1_19" Version="1.19.0">
+    <stl19:Reservation numberInParty="1" numberOfInfants="0">
+        <stl19:BookingDetails>
+            <stl19:RecordLocator>OMX92K</stl19:RecordLocator>
+            <stl19:CreationTimestamp>2026-12-08T09:15:00Z</stl19:CreationTimestamp>
+            <stl19:SystemCreationTimestamp>2026-12-08T09:15:00Z</stl19:SystemCreationTimestamp>
+            <stl19:CreationAgentID>FLX</stl19:CreationAgentID>
+            <stl19:PseudoCityCode>MCT1A</stl19:PseudoCityCode>
+        </stl19:BookingDetails>
+        <stl19:PassengerReservation>
+            <stl19:Passengers>
+                <stl19:Passenger id="PAX-1" nameType="S">
+                    <stl19:LastName>AL HARTHY</stl19:LastName>
+                    <stl19:FirstName>OMAR</stl19:FirstName>
+                    <stl19:TicketNumber>9102481903341</stl19:TicketNumber>
+                </stl19:Passenger>
+            </stl19:Passengers>
+            <stl19:TicketingInfo>
+                <stl19:TicketDetails>
+                    <stl19:TicketNumber>910-2481903341</stl19:TicketNumber>
+                    <stl19:TransactionIndicator>TK</stl19:TransactionIndicator>
+                </stl19:TicketDetails>
+            </stl19:TicketingInfo>
+        </stl19:PassengerReservation>
+    </stl19:Reservation>
+</stl19:GetReservationRS>

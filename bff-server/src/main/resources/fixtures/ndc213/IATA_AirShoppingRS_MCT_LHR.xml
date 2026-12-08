@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<IATA_AirShoppingRS xmlns="http://www.iata.org/IATA/2015/EASD/00/IATA_OffersAndOrdersMessage">
+    <Response>
+        <ShoppingResponseID>FLX-SHOP-20261215-MCT-LHR-01</ShoppingResponseID>
+        <OffersGroup>
+            <CarrierOffers>
+                <Offer>
+                    <OfferID>OFFER-PX101-MCT-LHR-20261215</OfferID>
+                    <OwnerCode>PX</OwnerCode>
+                    <OfferExpirationTimeLimitDateTime>2026-12-15T06:45:00Z</OfferExpirationTimeLimitDateTime>
+                    <PaxSegmentRefID>SEG-PX101</PaxSegmentRefID>
+                    <SeatsRemaining>7</SeatsRemaining>
+                    <CarbonKg>412</CarbonKg>
+                    <OfferItem>
+                        <OfferItemID>OI-PX101-ECO-SAVER</OfferItemID>
+                        <FareFamilyCode>ECONOMY_SAVER</FareFamilyCode>
+                        <FareFamilyNameEn>Economy Super Saver</FareFamilyNameEn>
+                        <FareFamilyNameAr>الدرجة السياحية الاقتصادية</FareFamilyNameAr>
+                        <Cabin>ECONOMY</Cabin>
+                        <BaseAmount CurCode="OMR">142.000</BaseAmount>
+                        <TaxAmount CurCode="OMR">42.500</TaxAmount>
+                        <TotalAmount CurCode="OMR">184.500</TotalAmount>
+                        <MilesRequired>24500</MilesRequired>
+                        <MilesEarned>1850</MilesEarned>
+                        <CheckedBaggageKg>20</CheckedBaggageKg>
+                        <CabinBaggageKg>7</CabinBaggageKg>
+                        <Refundable>false</Refundable>
+                        <ChangeFee CurCode="OMR">25.000</ChangeFee>
+                        <LoungeIncluded>false</LoungeIncluded>
+                        <SeatSelectionFree>false</SeatSelectionFree>
+                    </OfferItem>
+                    <OfferItem>
+                        <OfferItemID>OI-PX101-ECO-FLEX</OfferItemID>
+                        <FareFamilyCode>ECONOMY_FLEX</FareFamilyCode>
+                        <FareFamilyNameEn>Economy Flex</FareFamilyNameEn>
+                        <FareFamilyNameAr>الدرجة السياحية المرنة</FareFamilyNameAr>
+                        <Cabin>ECONOMY</Cabin>
+                        <BaseAmount CurCode="OMR">198.000</BaseAmount>
+                        <TaxAmount CurCode="OMR">42.500</TaxAmount>
+                        <TotalAmount CurCode="OMR">240.500</TotalAmount>
+                        <MilesRequired>31000</MilesRequired>
+                        <MilesEarned>2900</MilesEarned>
+                        <CheckedBaggageKg>30</CheckedBaggageKg>
+                        <CabinBaggageKg>7</CabinBaggageKg>
+                        <Refundable>true</Refundable>
+                        <ChangeFee CurCode="OMR">0.000</ChangeFee>
+                        <LoungeIncluded>false</LoungeIncluded>
+                        <SeatSelectionFree>true</SeatSelectionFree>
+                    </OfferItem>
+                    <OfferItem>
+                        <OfferItemID>OI-PX101-BIZ-SUITE</OfferItemID>
+                        <FareFamilyCode>BUSINESS_SUITE</FareFamilyCode>
+                        <FareFamilyNameEn>Business Apex Suite</FareFamilyNameEn>
+                        <FareFamilyNameAr>درجة رجال الأعمال الفاخرة</FareFamilyNameAr>
+                        <Cabin>BUSINESS</Cabin>
+                        <BaseAmount CurCode="OMR">620.000</BaseAmount>
+                        <TaxAmount CurCode="OMR">78.000</TaxAmount>
+                        <TotalAmount CurCode="OMR">698.000</TotalAmount>
+                        <MilesRequired>68000</MilesRequired>
+                        <MilesEarned>6400</MilesEarned>
+                        <CheckedBaggageKg>50</CheckedBaggageKg>
+                        <CabinBaggageKg>14</CabinBaggageKg>
+                        <Refundable>true</Refundable>
+                        <ChangeFee CurCode="OMR">0.000</ChangeFee>
+                        <LoungeIncluded>true</LoungeIncluded>
+                        <SeatSelectionFree>true</SeatSelectionFree>
+                    </OfferItem>
+                </Offer>
+                <Offer>
+                    <OfferID>OFFER-PX103-MCT-LHR-20261215</OfferID>
+                    <OwnerCode>PX</OwnerCode>
+                    <OfferExpirationTimeLimitDateTime>2026-12-15T14:10:00Z</OfferExpirationTimeLimitDateTime>
+                    <PaxSegmentRefID>SEG-PX103</PaxSegmentRefID>
+                    <SeatsRemaining>11</SeatsRemaining>
+                    <CarbonKg>398</CarbonKg>
+                    <OfferItem>
+                        <OfferItemID>OI-PX103-ECO-SAVER</OfferItemID>
+                        <FareFamilyCode>ECONOMY_SAVER</FareFamilyCode>
+                        <FareFamilyNameEn>Economy Super Saver</FareFamilyNameEn>
+                        <FareFamilyNameAr>الدرجة السياحية الاقتصادية</FareFamilyNameAr>
+                        <Cabin>ECONOMY</Cabin>
+                        <BaseAmount CurCode="OMR">156.000</BaseAmount>
+                        <TaxAmount CurCode="OMR">42.500</TaxAmount>
+                        <TotalAmount CurCode="OMR">198.500</TotalAmount>
+                        <MilesRequired>26000</MilesRequired>
+                        <MilesEarned>1950</MilesEarned>
+                        <CheckedBaggageKg>20</CheckedBaggageKg>
+                        <CabinBaggageKg>7</CabinBaggageKg>
+                        <Refundable>false</Refundable>
+                        <ChangeFee CurCode="OMR">25.000</ChangeFee>
+                        <LoungeIncluded>false</LoungeIncluded>
+                        <SeatSelectionFree>false</SeatSelectionFree>
+                    </OfferItem>
+                    <OfferItem>
+                        <OfferItemID>OI-PX103-BIZ-LITE</OfferItemID>
+                        <FareFamilyCode>BUSINESS_LITE</FareFamilyCode>
+                        <FareFamilyNameEn>Business Classic</FareFamilyNameEn>
+                        <FareFamilyNameAr>درجة رجال الأعمال الكلاسيكية</FareFamilyNameAr>
+                        <Cabin>BUSINESS</Cabin>
+                        <BaseAmount CurCode="OMR">540.000</BaseAmount>
+                        <TaxAmount CurCode="OMR">78.000</TaxAmount>
+                        <TotalAmount CurCode="OMR">618.000</TotalAmount>
+                        <MilesRequired>59000</MilesRequired>
+                        <MilesEarned>5100</MilesEarned>
+                        <CheckedBaggageKg>40</CheckedBaggageKg>
+                        <CabinBaggageKg>14</CabinBaggageKg>
+                        <Refundable>true</Refundable>
+                        <ChangeFee CurCode="OMR">15.000</ChangeFee>
+                        <LoungeIncluded>true</LoungeIncluded>
+                        <SeatSelectionFree>true</SeatSelectionFree>
+                    </OfferItem>
+                </Offer>
+            </CarrierOffers>
+        </OffersGroup>
+        <DataLists>
+            <PaxSegmentList>
+                <PaxSegment>
+                    <PaxSegmentID>SEG-PX101</PaxSegmentID>
+                    <MarketingCarrierCode>PX</MarketingCarrierCode>
+                    <MarketingCarrierFlightNumberText>101</MarketingCarrierFlightNumberText>
+                    <AircraftCode>B789</AircraftCode>
+                    <OriginCode>MCT</OriginCode>
+                    <DestinationCode>LHR</DestinationCode>
+                    <DepartureDateTime>08:15</DepartureDateTime>
+                    <ArrivalDateTime>13:05</ArrivalDateTime>
+                    <DurationMinutes>470</DurationMinutes>
+                    <OriginTerminal>T1</OriginTerminal>
+                    <DestinationTerminal>T4</DestinationTerminal>
+                </PaxSegment>
+                <PaxSegment>
+                    <PaxSegmentID>SEG-PX103</PaxSegmentID>
+                    <MarketingCarrierCode>PX</MarketingCarrierCode>
+                    <MarketingCarrierFlightNumberText>103</MarketingCarrierFlightNumberText>
+                    <AircraftCode>B789</AircraftCode>
+                    <OriginCode>MCT</OriginCode>
+                    <DestinationCode>LHR</DestinationCode>
+                    <DepartureDateTime>14:40</DepartureDateTime>
+                    <ArrivalDateTime>19:25</ArrivalDateTime>
+                    <DurationMinutes>465</DurationMinutes>
+                    <OriginTerminal>T1</OriginTerminal>
+                    <DestinationTerminal>T4</DestinationTerminal>
+                </PaxSegment>
+            </PaxSegmentList>
+        </DataLists>
+    </Response>
+</IATA_AirShoppingRS>

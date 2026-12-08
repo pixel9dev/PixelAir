@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<IATA_SeatAvailabilityRS xmlns="http://www.iata.org/IATA/2015/EASD/00/IATA_OffersAndOrdersMessage">
+    <Response>
+        <SeatMap>
+            <FlightNumber>PX101</FlightNumber>
+            <AircraftType>Boeing 787-9 Dreamliner</AircraftType>
+            <CabinDeck>
+                <Cabin>BUSINESS</Cabin>
+                <Columns>A,D,G,K</Columns>
+                <AisleAfter>A,G</AisleAfter>
+                <Row number="1" exitRow="false" overwing="false">
+                    <Seat id="1A" col="A" status="OCCUPIED" chars="WINDOW,LIE_FLAT_SUITE" priceOmr="0.000"/>
+                    <Seat id="1D" col="D" status="AVAILABLE" chars="AISLE,LIE_FLAT_SUITE,BASSINET" priceOmr="0.000"/>
+                    <Seat id="1G" col="G" status="AVAILABLE" chars="AISLE,LIE_FLAT_SUITE" priceOmr="0.000"/>
+                    <Seat id="1K" col="K" status="AVAILABLE" chars="WINDOW,LIE_FLAT_SUITE" priceOmr="0.000"/>
+                </Row>
+                <Row number="2" exitRow="false" overwing="false">
+                    <Seat id="2A" col="A" status="AVAILABLE" chars="WINDOW,LIE_FLAT_SUITE" priceOmr="0.000"/>
+                    <Seat id="2D" col="D" status="OCCUPIED" chars="AISLE,LIE_FLAT_SUITE" priceOmr="0.000"/>
+                    <Seat id="2G" col="G" status="OCCUPIED" chars="AISLE,LIE_FLAT_SUITE" priceOmr="0.000"/>
+                    <Seat id="2K" col="K" status="AVAILABLE" chars="WINDOW,LIE_FLAT_SUITE,ACCESSIBLE" priceOmr="0.000"/>
+                </Row>
+            </CabinDeck>
+            <CabinDeck>
+                <Cabin>ECONOMY</Cabin>
+                <Columns>A,B,C,D,E,F</Columns>
+                <AisleAfter>C</AisleAfter>
+                <Row number="11" exitRow="false" overwing="false">
+                    <Seat id="11A" col="A" status="OCCUPIED" chars="WINDOW,EXTRA_LEGROOM" priceOmr="14.000"/>
+                    <Seat id="11B" col="B" status="AVAILABLE" chars="MIDDLE,EXTRA_LEGROOM,BASSINET" priceOmr="12.000"/>
+                    <Seat id="11C" col="C" status="AVAILABLE" chars="AISLE,EXTRA_LEGROOM,ACCESSIBLE" priceOmr="14.000"/>
+                    <Seat id="11D" col="D" status="AVAILABLE" chars="AISLE,EXTRA_LEGROOM" priceOmr="14.000"/>
+                    <Seat id="11E" col="E" status="OCCUPIED" chars="MIDDLE,EXTRA_LEGROOM" priceOmr="12.000"/>
+                    <Seat id="11F" col="F" status="AVAILABLE" chars="WINDOW,EXTRA_LEGROOM" priceOmr="14.000"/>
+                </Row>
+                <Row number="12" exitRow="true" overwing="true">
+                    <Seat id="12A" col="A" status="AVAILABLE" chars="WINDOW,EXIT_ROW,EXTRA_LEGROOM" priceOmr="18.000"/>
+                    <Seat id="12B" col="B" status="AVAILABLE" chars="MIDDLE,EXIT_ROW,EXTRA_LEGROOM" priceOmr="16.000"/>
+                    <Seat id="12C" col="C" status="OCCUPIED" chars="AISLE,EXIT_ROW,EXTRA_LEGROOM" priceOmr="18.000"/>
+                    <Seat id="12D" col="D" status="AVAILABLE" chars="AISLE,EXIT_ROW,EXTRA_LEGROOM" priceOmr="18.000"/>
+                    <Seat id="12E" col="E" status="AVAILABLE" chars="MIDDLE,EXIT_ROW,EXTRA_LEGROOM" priceOmr="16.000"/>
+                    <Seat id="12F" col="F" status="AVAILABLE" chars="WINDOW,EXIT_ROW,EXTRA_LEGROOM" priceOmr="18.000"/>
+                </Row>
+                <Row number="14" exitRow="false" overwing="true">
+                    <Seat id="14A" col="A" status="AVAILABLE" chars="WINDOW" priceOmr="6.000"/>
+                    <Seat id="14B" col="B" status="AVAILABLE" chars="MIDDLE" priceOmr="4.000"/>
+                    <Seat id="14C" col="C" status="AVAILABLE" chars="AISLE" priceOmr="6.000"/>
+                    <Seat id="14D" col="D" status="OCCUPIED" chars="AISLE" priceOmr="6.000"/>
+                    <Seat id="14E" col="E" status="AVAILABLE" chars="MIDDLE" priceOmr="4.000"/>
+                    <Seat id="14F" col="F" status="AVAILABLE" chars="WINDOW" priceOmr="6.000"/>
+                </Row>
+                <Row number="15" exitRow="false" overwing="true">
+                    <Seat id="15A" col="A" status="OCCUPIED" chars="WINDOW" priceOmr="6.000"/>
+                    <Seat id="15B" col="B" status="OCCUPIED" chars="MIDDLE" priceOmr="4.000"/>
+                    <Seat id="15C" col="C" status="AVAILABLE" chars="AISLE" priceOmr="6.000"/>
+                    <Seat id="15D" col="D" status="AVAILABLE" chars="AISLE" priceOmr="6.000"/>
+                    <Seat id="15E" col="E" status="AVAILABLE" chars="MIDDLE" priceOmr="4.000"/>
+                    <Seat id="15F" col="F" status="AVAILABLE" chars="WINDOW" priceOmr="6.000"/>
+                </Row>
+            </CabinDeck>
+        </SeatMap>
+    </Response>
+</IATA_SeatAvailabilityRS>
