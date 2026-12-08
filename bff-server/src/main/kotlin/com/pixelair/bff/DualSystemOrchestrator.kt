@@ -1,6 +1,13 @@
 package com.pixelair.bff
 
 import com.pixelair.contract.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.security.SecureRandom
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -46,11 +53,19 @@ class DualSystemOrchestrator(
         val response: OfferPriceResponse
     )
 
+    private data class IdempotentEntry(
+        val fingerprint: String,
+        val order: BookingOrderDto
+    )
+
+    private val secureRandom = SecureRandom()
+    private val bookingMutex = Mutex()
+    private val jsonCodec = Json { encodeDefaults = true }
     private val offerCache = ConcurrentHashMap<String, CachedOfferContext>()
     private val pricedCache = ConcurrentHashMap<String, PricedOfferContext>()
     private val ordersByOrderId = ConcurrentHashMap<String, BookingOrderDto>()
     private val orderIdByPnr = ConcurrentHashMap<String, String>()
-    private val idempotencyStore = ConcurrentHashMap<String, BookingOrderDto>()
+    private val idempotencyStore = ConcurrentHashMap<String, IdempotentEntry>()
     private val boardingPassesByOrder = ConcurrentHashMap<String, BoardingPassDto>()
     private val occupiedSeatsByFlight = ConcurrentHashMap<String, MutableSet<String>>()
     private val traceBuffer = ConcurrentLinkedDeque<BffTraceEventDto>()
@@ -196,14 +211,27 @@ class DualSystemOrchestrator(
         request: AirShoppingRequest,
         correlationId: String = newCorrelationId()
     ): AirShoppingResponse {
-        if (request.origin.equals(request.destination, ignoreCase = true)) {
+        val iataRegex = Regex("^[A-Z]{3}$")
+        val origCode = request.origin.trim().uppercase()
+        val destCode = request.destination.trim().uppercase()
+        if (!iataRegex.matches(origCode) || !iataRegex.matches(destCode) || origCode == destCode) {
             throw BffDomainException(
                 httpStatus = 400,
                 errorCode = "INVALID_OD_PAIR",
-                title = "Origin and destination cannot match",
-                detail = "Please select two different airports for AirShopping.",
+                title = "Invalid Airport Pair",
+                detail = "Origin and destination must be distinct 3-letter IATA airport codes.",
                 retryable = false,
-                suggestedAction = "Choose a distinct destination airport."
+                suggestedAction = "Choose two distinct IATA airports (e.g., MCT and LHR)."
+            )
+        }
+        if (request.passengers !in 1..9) {
+            throw BffDomainException(
+                httpStatus = 400,
+                errorCode = "INVALID_PAX_COUNT",
+                title = "Invalid Passenger Count",
+                detail = "Passenger count must be between 1 and 9.",
+                retryable = false,
+                suggestedAction = "Select 1-9 passengers."
             )
         }
         val (token, cacheHit) = sabreTokenManager.getValidToken()
@@ -430,8 +458,23 @@ class DualSystemOrchestrator(
     suspend fun createOrder(
         request: OrderCreateRequest,
         correlationId: String = newCorrelationId()
-    ): BookingOrderDto {
-        idempotencyStore[request.idempotencyKey]?.let { existing ->
+    ): BookingOrderDto = bookingMutex.withLock {
+        validatePassengerInput(request.passenger)
+        request.selectedSeatNumber?.let { validateSeatFormat(it) }
+        val reqFingerprint = "${request.pricedOfferId}:${request.selectedSeatNumber.orEmpty()}:${request.passenger.lastName.trim().uppercase()}"
+
+        idempotencyStore[request.idempotencyKey]?.let { existingEntry ->
+            if (existingEntry.fingerprint != reqFingerprint) {
+                throw BffDomainException(
+                    httpStatus = 409,
+                    errorCode = "IDEMPOTENCY_CONFLICT",
+                    title = "Idempotency Key Reused with Different Payload",
+                    detail = "Idempotency-Key '${request.idempotencyKey}' was already bound to another order request.",
+                    retryable = false,
+                    suggestedAction = "Generate a fresh Idempotency-Key for a new booking."
+                )
+            }
+            val existing = existingEntry.order
             val replayTrace = recordTrace(
                 correlationId,
                 "PixelAir BFF",
@@ -440,9 +483,9 @@ class DualSystemOrchestrator(
                 200,
                 1,
                 "Returned idempotent order ${existing.orderId} (PNR ${existing.sabrePnr.pnrLocator}) without double-charge",
-                """{"idempotencyKey":"${request.idempotencyKey}","orderId":"${existing.orderId}"}"""
+                jsonPreview("idempotencyKey" to request.idempotencyKey, "orderId" to existing.orderId)
             )
-            return existing.copy(traceEvents = existing.traceEvents + replayTrace)
+            return@withLock existing.copy(traceEvents = existing.traceEvents + replayTrace)
         }
 
         if (request.simulationMode == FailureSimulationMode.FARE_EXPIRED_409) {
@@ -476,20 +519,31 @@ class DualSystemOrchestrator(
                 suggestedAction = "Return to Offer Review and refresh price."
             )
 
+        if (!paymentGateway.consumeAuthorization(request.threeDsChallengeId, request.pspTransactionId)) {
+            throw BffDomainException(
+                httpStatus = 402,
+                errorCode = "PAYMENT_NOT_AUTHORIZED",
+                title = "Missing or Unverified 3DS Payment Authorization",
+                detail = "3DS challenge ${request.threeDsChallengeId} is not verified or already consumed.",
+                retryable = false,
+                suggestedAction = "Complete EMV 3DS2 verification before OrderCreate."
+            )
+        }
+
         val (token, _) = sabreTokenManager.getValidToken()
         val pnrLocator = generatePnrLocator()
-        val orderId = "PX-FLX-2026-${(1000..9999).random()}"
+        val orderId = "PX-FLX-2026-${1000 + secureRandom.nextInt(9000)}"
         val syncState = when (request.simulationMode) {
             FailureSimulationMode.PSS_SYNC_DELAY -> OrderSyncState.PENDING_PSS_SYNC
             FailureSimulationMode.SCHEDULE_CHANGE -> OrderSyncState.REACCOMMODATION_REQUIRED
             else -> OrderSyncState.SYNCED
         }
 
-        val seatToAssign = request.selectedSeatNumber
+        val seatToAssign = request.selectedSeatNumber?.uppercase()
             ?: if (pricedCtx.fareOption.cabin == CabinClass.BUSINESS) "1K" else "14C"
 
         val flightNo = pricedCtx.offer.segments.first().flightNumber
-        val flightOccupied = occupiedSeatsByFlight.getOrPut(flightNo) { mutableSetOf() }
+        val flightOccupied = occupiedSeatsByFlight.getOrPut(flightNo) { java.util.Collections.synchronizedSet(mutableSetOf()) }
         if (seatToAssign in flightOccupied) {
             throw BffDomainException(
                 httpStatus = 409,
@@ -525,7 +579,7 @@ class DualSystemOrchestrator(
                 if (syncState == OrderSyncState.PENDING_PSS_SYNC) 202 else 200,
                 142,
                 "Mirrored NDC Order $orderId -> Sabre PNR $pnrLocator [state=$syncState]",
-                """{"pnr":"$pnrLocator","eTicket":"${sabreMirror.eTicketNumber}","state":"$syncState"}"""
+                jsonPreview("pnr" to pnrLocator, "eTicket" to sabreMirror.eTicketNumber, "state" to syncState.name)
             )
         )
 
@@ -562,8 +616,8 @@ class DualSystemOrchestrator(
 
         ordersByOrderId[orderId] = order
         orderIdByPnr[pnrLocator] = orderId
-        idempotencyStore[request.idempotencyKey] = order
-        return order
+        idempotencyStore[request.idempotencyKey] = IdempotentEntry(reqFingerprint, order)
+        return@withLock order
     }
 
     fun listOrders(): List<BookingOrderDto> =
@@ -622,14 +676,15 @@ class DualSystemOrchestrator(
         return order
     }
 
-    fun changeSeat(orderId: String, request: SeatChangeRequest, correlationId: String = newCorrelationId()): BookingOrderDto {
+    suspend fun changeSeat(orderId: String, request: SeatChangeRequest, correlationId: String = newCorrelationId()): BookingOrderDto = bookingMutex.withLock {
+        validateSeatFormat(request.newSeatNumber)
         val order = retrieveOrder(orderId, correlationId)
         if (order.syncState == OrderSyncState.CANCELLED) {
             throw BffDomainException(409, "ORDER_CANCELLED", "Order Cancelled", "Cannot change seat on a cancelled order.", false, "Create a new booking.")
         }
         val flightNo = order.segments.first().flightNumber
-        val occupied = occupiedSeatsByFlight.getOrPut(flightNo) { mutableSetOf() }
-        val newSeat = request.newSeatNumber.uppercase()
+        val occupied = occupiedSeatsByFlight.getOrPut(flightNo) { java.util.Collections.synchronizedSet(mutableSetOf()) }
+        val newSeat = request.newSeatNumber.trim().uppercase()
         if (newSeat in occupied && !newSeat.equals(order.selectedSeat, ignoreCase = true)) {
             throw BffDomainException(409, "SEAT_TAKEN", "Seat Unavailable", "Seat $newSeat is already occupied on $flightNo.", true, "Choose another available seat.")
         }
@@ -644,14 +699,14 @@ class DualSystemOrchestrator(
             200,
             95,
             "Updated seat ${order.selectedSeat} -> $newSeat across Accelya Order & Sabre PNR ${order.sabrePnr.pnrLocator}",
-            """{"orderId":"${order.orderId}","newSeat":"$newSeat"}"""
+            jsonPreview("orderId" to order.orderId, "newSeat" to newSeat)
         )
         val updated = order.copy(
             selectedSeat = newSeat,
             traceEvents = (order.traceEvents + trace).takeLast(12)
         )
         ordersByOrderId[order.orderId] = updated
-        return updated
+        return@withLock updated
     }
 
     fun acceptReaccommodation(orderId: String, correlationId: String = newCorrelationId()): BookingOrderDto {
@@ -735,7 +790,7 @@ class DualSystemOrchestrator(
                 title = "Passenger Name Verification Failed",
                 detail = "Last name does not match Sabre PNR ${order.sabrePnr.pnrLocator}.",
                 retryable = false,
-                suggestedAction = "Enter '${order.passenger.lastName}'."
+                suggestedAction = "Verify that the surname matches your e-ticket / PNR."
             )
         }
         if (order.syncState == OrderSyncState.CANCELLED) {
@@ -821,7 +876,30 @@ class DualSystemOrchestrator(
 
     private fun generatePnrLocator(): String {
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        return (1..6).map { chars.random() }.joinToString("")
+        return (1..6).map { chars[secureRandom.nextInt(chars.length)] }.joinToString("")
+    }
+
+    private fun validatePassengerInput(passenger: PassengerInputDto) {
+        if (passenger.firstName.trim().isEmpty() || passenger.lastName.trim().isEmpty()) {
+            throw BffDomainException(400, "INVALID_PASSENGER", "Invalid Passenger Name", "First and last name are required.", false, "Provide passenger first and last name.")
+        }
+        if (passenger.passportNumber.trim().length < 4) {
+            throw BffDomainException(400, "INVALID_PASSPORT", "Invalid Passport / ID", "Passport or national ID must be at least 4 characters.", false, "Provide a valid document number.")
+        }
+    }
+
+    private fun validateSeatFormat(seatNumber: String) {
+        val normalized = seatNumber.trim().uppercase()
+        if (!normalized.matches(Regex("^[0-9]{1,2}[A-K]$"))) {
+            throw BffDomainException(400, "INVALID_SEAT", "Invalid Seat Number", "Seat '$seatNumber' does not match IATA row/column format.", false, "Select a seat from SeatAvailability.")
+        }
+    }
+
+    private fun jsonPreview(vararg pairs: Pair<String, String>): String {
+        val obj = buildJsonObject {
+            pairs.forEach { (k, v) -> put(k, v) }
+        }
+        return jsonCodec.encodeToString(obj)
     }
 
     private fun newCorrelationId(): String = "COR-${UUID.randomUUID().toString().take(8).uppercase()}"

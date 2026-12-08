@@ -14,7 +14,10 @@ import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.serialization.json.Json
+import org.slf4j.LoggerFactory
 import java.util.UUID
+
+private val logger = LoggerFactory.getLogger("PixelAirBff")
 
 fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
@@ -38,8 +41,18 @@ fun Application.configureBffModule(
 
     install(CallLogging)
 
+    // Strict CORS allowlist rather than blanket anyHost()
+    val allowedOrigins = (System.getenv("CORS_ALLOWED_ORIGINS") ?: "http://localhost:8080,http://127.0.0.1:8080,https://pixelair.example")
+        .split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+
     install(CORS) {
-        anyHost()
+        allowedOrigins.forEach { origin ->
+            val scheme = origin.substringBefore("://", "https")
+            val host = origin.substringAfter("://")
+            allowHost(host, schemes = listOf(scheme))
+        }
         allowHeader(HttpHeaders.ContentType)
         allowHeader(HttpHeaders.Authorization)
         allowHeader("X-Correlation-Id")
@@ -49,9 +62,17 @@ fun Application.configureBffModule(
         allowMethod(HttpMethod.Patch)
     }
 
+    // Enforce defensive HTTP security headers on all BFF responses
+    intercept(ApplicationCallPipeline.Plugins) {
+        call.response.header("X-Content-Type-Options", "nosniff")
+        call.response.header("X-Frame-Options", "DENY")
+        call.response.header("Cache-Control", "no-store")
+        call.response.header("Referrer-Policy", "no-referrer")
+    }
+
     install(StatusPages) {
         exception<BffDomainException> { call, cause ->
-            val corrId = call.request.header("X-Correlation-Id") ?: "COR-ERR"
+            val corrId = call.correlationId()
             call.response.header("X-Correlation-Id", corrId)
             call.respond(
                 HttpStatusCode.fromValue(cause.httpStatus),
@@ -67,7 +88,9 @@ fun Application.configureBffModule(
             )
         }
         exception<Throwable> { call, cause ->
-            val corrId = call.request.header("X-Correlation-Id") ?: "COR-500"
+            val corrId = call.correlationId()
+            // Log details server-side but never leak internal exception text to clients
+            logger.error("Unhandled BFF error [correlationId=$corrId]", cause)
             call.response.header("X-Correlation-Id", corrId)
             call.respond(
                 HttpStatusCode.InternalServerError,
@@ -75,7 +98,7 @@ fun Application.configureBffModule(
                     errorCode = "BFF_INTERNAL_ERROR",
                     httpStatus = 500,
                     title = "Unexpected BFF Orchestration Error",
-                    detail = cause.message ?: "Unknown server failure",
+                    detail = "An internal orchestration failure occurred. Reference correlation ID $corrId.",
                     retryable = true,
                     correlationId = corrId,
                     suggestedAction = "Retry with exponential backoff."
@@ -207,5 +230,11 @@ fun Application.configureBffModule(
     }
 }
 
-private fun ApplicationCall.correlationId(): String =
-    request.header("X-Correlation-Id") ?: "COR-${UUID.randomUUID().toString().take(8).uppercase()}"
+private fun ApplicationCall.correlationId(): String {
+    val raw = request.header("X-Correlation-Id")
+    return if (raw != null && raw.matches(Regex("^[A-Za-z0-9_-]{4,36}$"))) {
+        raw
+    } else {
+        "COR-${UUID.randomUUID().toString().take(8).uppercase()}"
+    }
+}

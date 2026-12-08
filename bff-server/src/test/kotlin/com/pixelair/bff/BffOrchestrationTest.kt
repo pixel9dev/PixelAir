@@ -232,4 +232,122 @@ class BffOrchestrationTest {
         }
         assertEquals(HttpStatusCode.OK, okCheckIn.status)
     }
+
+    @Test
+    fun unverified3dsChallengeIsRejectedAndIdempotencyConflictIsEnforced() = testApplication {
+        application {
+            configureBffModule()
+        }
+
+        val searchResp = client.post("/api/v1/flights/search") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(AirShoppingRequest("MCT", "LHR", "2026-12-22")))
+        }
+        val shopping = json.decodeFromString<AirShoppingResponse>(searchResp.bodyAsText())
+        val offer = shopping.offers.first()
+        val fare = offer.fareOptions.first()
+
+        val priced = json.decodeFromString<OfferPriceResponse>(
+            client.post("/api/v1/offers/price") {
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(OfferPriceRequest(offer.offerId, fare.offerItemId)))
+            }.bodyAsText()
+        )
+
+        // 1. Attempting OrderCreate without verified 3DS must return 402 PAYMENT_NOT_AUTHORIZED
+        val forgedOrder = client.post("/api/v1/orders") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    OrderCreateRequest(
+                        offerId = offer.offerId,
+                        pricedOfferId = priced.pricedOfferId,
+                        offerItemId = fare.offerItemId,
+                        fareGuaranteeToken = priced.fareGuaranteeToken,
+                        passenger = PassengerInputDto("P1", "Mr", "Omar", "Al Harthy", "ADT", "o@p.com", "+9689000", "N1234", "OM"),
+                        selectedSeatNumber = "14A",
+                        paymentMethod = PaymentMethodType.CARD_3DS,
+                        pspTransactionId = "PSP-FORGED-999",
+                        threeDsChallengeId = "3DS-FORGED",
+                        idempotencyKey = "IDEM-SEC-01"
+                    )
+                )
+            )
+        }
+        assertEquals(HttpStatusCode.PaymentRequired, forgedOrder.status)
+        assertEquals("PAYMENT_NOT_AUTHORIZED", json.decodeFromString<BffErrorDto>(forgedOrder.bodyAsText()).errorCode)
+
+        // 2. Verify security headers on responses
+        assertEquals("nosniff", searchResp.headers["X-Content-Type-Options"])
+        assertEquals("DENY", searchResp.headers["X-Frame-Options"])
+        assertEquals("no-store", searchResp.headers["Cache-Control"])
+
+        // 3. Complete valid 3DS, create order, then reuse Idempotency-Key with mismatched seat -> 409 IDEMPOTENCY_CONFLICT
+        val init3ds = json.decodeFromString<ThreeDsInitResponse>(
+            client.post("/api/v1/payments/3ds/initiate") {
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(ThreeDsInitRequest(priced.pricedOfferId, priced.totalAmount, CurrencyCode.OMR, PaymentMethodType.CARD_3DS)))
+            }.bodyAsText()
+        )
+        val verify3ds = json.decodeFromString<ThreeDsVerifyResponse>(
+            client.post("/api/v1/payments/3ds/verify") {
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(ThreeDsVerifyRequest(init3ds.challengeId, "123456")))
+            }.bodyAsText()
+        )
+        val validReq = OrderCreateRequest(
+            offerId = offer.offerId,
+            pricedOfferId = priced.pricedOfferId,
+            offerItemId = fare.offerItemId,
+            fareGuaranteeToken = priced.fareGuaranteeToken,
+            passenger = PassengerInputDto("P1", "Mr", "Omar", "Al Harthy", "ADT", "o@p.com", "+9689000", "N1234", "OM"),
+            selectedSeatNumber = "14B",
+            paymentMethod = PaymentMethodType.CARD_3DS,
+            pspTransactionId = verify3ds.pspTransactionId!!,
+            threeDsChallengeId = init3ds.challengeId,
+            idempotencyKey = "IDEM-SEC-02"
+        )
+        assertEquals(HttpStatusCode.Created, client.post("/api/v1/orders") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(validReq))
+        }.status)
+
+        val conflictReplay = client.post("/api/v1/orders") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(validReq.copy(selectedSeatNumber = "14C")))
+        }
+        assertEquals(HttpStatusCode.Conflict, conflictReplay.status)
+        assertEquals("IDEMPOTENCY_CONFLICT", json.decodeFromString<BffErrorDto>(conflictReplay.bodyAsText()).errorCode)
+    }
+
+    @Test
+    fun xxeDoctypeIsBlockedAndSurnameIsNotLeakedInCheckInErrors() = testApplication {
+        application {
+            configureBffModule()
+        }
+
+        val parser = AccelyaNdcXmlParser()
+        val xxeXml = """<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><IATA_AirShoppingRS>&xxe;</IATA_AirShoppingRS>"""
+        val threw = runCatching {
+            parser.parseAirShoppingXml(xxeXml, AirShoppingRequest("MCT", "LHR", "2026-12-22"))
+        }.isFailure
+        assertTrue(threw)
+
+        val wrongSurname = client.post("/api/v1/checkin") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    CheckInRequest(
+                        orderId = "PX-FLX-2026-8841",
+                        pnrLocator = "OMX92K",
+                        passengerLastName = "WrongName",
+                        dangerousGoodsAcknowledged = true
+                    )
+                )
+            )
+        }
+        assertEquals(HttpStatusCode.Forbidden, wrongSurname.status)
+        val body = wrongSurname.bodyAsText()
+        assertFalse(body.contains("Harthy"))
+    }
 }

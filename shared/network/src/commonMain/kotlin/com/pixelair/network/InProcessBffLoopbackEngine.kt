@@ -2,6 +2,11 @@ package com.pixelair.network
 
 import com.pixelair.contract.*
 import kotlinx.datetime.Clock
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.math.round
 import kotlin.random.Random
 
@@ -391,7 +396,7 @@ class InProcessBffLoopbackEngine {
         }
         val order = retrieveOrder(req.pnrLocator.ifBlank { req.orderId })
         if (!order.passenger.lastName.equals(req.passengerLastName.trim(), true)) {
-            throw BffHttpException(BffErrorDto("PASSENGER_NAME_MISMATCH", 403, "Name Mismatch", "Last name does not match Sabre PNR.", false, nextCorr(), "Enter '${order.passenger.lastName}'."))
+            throw BffHttpException(BffErrorDto("PASSENGER_NAME_MISMATCH", 403, "Name Mismatch", "Last name does not match Sabre PNR.", false, nextCorr(), "Verify that the surname matches your e-ticket / PNR."))
         }
         if (order.syncState == OrderSyncState.REACCOMMODATION_REQUIRED && order.reaccommodation?.accepted == false) {
             throw BffHttpException(BffErrorDto("REACCOMMODATION_PENDING", 409, "Confirm Schedule Change", "Accept the Sabre schedule change notice before DCS check-in.", true, nextCorr(), "Accept schedule change."))
@@ -435,30 +440,42 @@ class InProcessBffLoopbackEngine {
         return pass
     }
 
+    private val walletPrettyJson = Json { prettyPrint = true }
+
     fun getGoogleWalletPass(orderId: String): GoogleWalletPassResponse {
         val pass = boardingPasses[orderId] ?: throw BffHttpException(BffErrorDto("NO_PASS", 404, "No Boarding Pass", "Check in first.", false, nextCorr(), "Complete DCS check-in."))
-        val jsonPretty = """
-            {
-              "iss": "pixelair-wallet-signer@pixelair.iam.gserviceaccount.com",
-              "aud": "google",
-              "typ": "savetowallet",
-              "payload": {
-                "flightObjects": [{
-                  "id": "3388000000022901488.${pass.orderId.lowercase()}",
-                  "passengerName": "${pass.passengerName}",
-                  "reservationInfo": { "confirmationCode": "${pass.pnrLocator}", "eticketNumber": "${pass.eTicketNumber}" },
-                  "boardingAndSeatingInfo": { "boardingGroup": "${pass.boardingGroup}", "seatNumber": "${pass.seatNumber}" },
-                  "barcode": { "type": "AZTEC", "value": "${pass.bcbpPayload}" }
-                }]
-              }
-            }
-        """.trimIndent()
+        val objectId = "3388000000022901488.${pass.orderId.lowercase()}"
+        val claims = buildJsonObject {
+            put("iss", "pixelair-wallet-signer@pixelair.iam.gserviceaccount.com")
+            put("aud", "google")
+            put("typ", "savetowallet")
+            put("payload", buildJsonObject {
+                put("flightObjects", buildJsonArray {
+                    add(buildJsonObject {
+                        put("id", objectId)
+                        put("passengerName", pass.passengerName)
+                        put("reservationInfo", buildJsonObject {
+                            put("confirmationCode", pass.pnrLocator)
+                            put("eticketNumber", pass.eTicketNumber)
+                        })
+                        put("boardingAndSeatingInfo", buildJsonObject {
+                            put("boardingGroup", pass.boardingGroup)
+                            put("seatNumber", pass.seatNumber)
+                        })
+                        put("barcode", buildJsonObject {
+                            put("type", "AZTEC")
+                            put("value", pass.bcbpPayload)
+                        })
+                    })
+                })
+            })
+        }
         return GoogleWalletPassResponse(
             orderId = orderId,
-            passObjectId = "3388000000022901488.${pass.orderId.lowercase()}",
+            passObjectId = objectId,
             issuerId = "3388000000022901488",
             saveJwtPayloadPreview = "eyJhbGciOiJSUzI1NiJ9.${pass.pnrLocator}.DEMO_SIGNATURE",
-            jsonPayloadPretty = jsonPretty,
+            jsonPayloadPretty = walletPrettyJson.encodeToString(claims),
             saveUrl = "https://pay.google.com/gp/v/save/DEMO_${pass.pnrLocator}"
         )
     }

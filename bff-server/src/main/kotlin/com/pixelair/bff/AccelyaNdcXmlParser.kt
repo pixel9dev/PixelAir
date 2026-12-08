@@ -13,7 +13,9 @@ import com.pixelair.contract.SeatCharacteristic
 import com.pixelair.contract.SeatDto
 import com.pixelair.contract.SeatRowDto
 import org.w3c.dom.Element
+import java.util.concurrent.ConcurrentHashMap
 import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilder
 import javax.xml.parsers.DocumentBuilderFactory
 
 data class ParsedSeatMap(
@@ -30,130 +32,146 @@ data class ParsedShoppingResult(
 /**
  * Parses IATA NDC 21.3 XML payloads from Accelya FLX ONE / FLX Select inside the BFF so
  * mobile clients never ship XML parsers or parse massive airline schemas on-device.
+ *
+ * Performance & Security:
+ * - Uses a ThreadLocal XXE-hardened DocumentBuilder (no factory reallocation per request).
+ * - Caches parsed XML template ASTs so repeated fixture lookups run in O(1) without DOM churn.
  */
 class AccelyaNdcXmlParser {
 
-    private fun secureDocumentBuilderFactory(): DocumentBuilderFactory {
-        return DocumentBuilderFactory.newInstance().apply {
+    private data class RawSegmentTemplate(
+        val segId: String,
+        val carrier: String,
+        val number: String,
+        val depTime: String
+    )
+
+    private data class RawFareTemplate(
+        val offerItemId: String,
+        val familyCode: FareFamilyCode,
+        val familyNameEn: String,
+        val familyNameAr: String,
+        val cabin: CabinClass,
+        val baseOmr: Double,
+        val taxOmr: Double,
+        val changeOmr: Double,
+        val milesRequired: Int,
+        val milesEarned: Int,
+        val checkedBaggageKg: Int,
+        val cabinBaggageKg: Int,
+        val refundable: Boolean,
+        val loungeIncluded: Boolean,
+        val seatSelectionFree: Boolean
+    )
+
+    private data class RawOfferTemplate(
+        val offerId: String,
+        val segRef: String,
+        val expiresAt: String,
+        val seatsRemaining: Int,
+        val carbonKg: Int,
+        val items: List<RawFareTemplate>
+    )
+
+    private data class ShoppingXmlTemplate(
+        val shoppingResponseId: String,
+        val segments: Map<String, RawSegmentTemplate>,
+        val offers: List<RawOfferTemplate>
+    )
+
+    private data class SeatXmlTemplate(
+        val flightNumber: String,
+        val aircraftType: String,
+        val cabins: List<CabinDeckDto>
+    )
+
+    private val shoppingCache = ConcurrentHashMap<Int, ShoppingXmlTemplate>()
+    private val seatCache = ConcurrentHashMap<Int, SeatXmlTemplate>()
+
+    private val threadLocalBuilder: ThreadLocal<DocumentBuilder> = ThreadLocal.withInitial {
+        DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
             setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
             setFeature("http://xml.org/sax/features/external-general-entities", false)
             setFeature("http://xml.org/sax/features/external-parameter-entities", false)
             isExpandEntityReferences = false
-        }
+        }.newDocumentBuilder()
     }
 
     fun parseAirShoppingXml(
         xmlContent: String,
         request: AirShoppingRequest
     ): ParsedShoppingResult {
-        val doc = secureDocumentBuilderFactory()
-            .newDocumentBuilder()
-            .parse(xmlContent.byteInputStream())
+        val template = shoppingCache.computeIfAbsent(xmlContent.hashCode()) {
+            parseShoppingTemplate(xmlContent)
+        }
 
-        val root = doc.documentElement
-        val shoppingResponseId = textOf(root, "ShoppingResponseID") ?: "FLX-SHOP-DYNAMIC"
+        val originCode = request.origin.uppercase()
+        val destCode = request.destination.uppercase()
+        val originAirport = AirportCatalog.find(originCode)
+        val destAirport = AirportCatalog.find(destCode)
+        val routeScale = routePriceMultiplier(originCode, destCode)
+        val paxCount = request.passengers.coerceAtLeast(1)
 
-        val segmentElements = root.getElementsByTagName("PaxSegment")
-        val parsedSegments = mutableMapOf<String, FlightSegmentDto>()
-        for (i in 0 until segmentElements.length) {
-            val segEl = segmentElements.item(i) as Element
-            val segId = textOf(segEl, "PaxSegmentID") ?: continue
-            val carrier = textOf(segEl, "MarketingCarrierCode") ?: "PX"
-            val number = textOf(segEl, "MarketingCarrierFlightNumberText") ?: "101"
-            val depTime = textOf(segEl, "DepartureDateTime") ?: "08:15"
-            val arrTime = textOf(segEl, "ArrivalDateTime") ?: "13:05"
-            val originCode = request.origin.uppercase()
-            val destCode = request.destination.uppercase()
-            val originAirport = AirportCatalog.find(originCode)
-            val destAirport = AirportCatalog.find(destCode)
-            val adjustedDuration = estimateRouteDurationMinutes(originCode, destCode, i)
-
-            parsedSegments[segId] = FlightSegmentDto(
-                segmentId = "${segId}-${originCode}-${destCode}",
-                marketingCarrier = carrier,
-                flightNumber = "$carrier${adjustFlightNumberForRoute(originCode, destCode, number, i)}",
+        val projectedSegments = mutableMapOf<String, FlightSegmentDto>()
+        template.segments.values.forEachIndexed { idx, raw ->
+            val adjustedDuration = estimateRouteDurationMinutes(originCode, destCode, idx)
+            projectedSegments[raw.segId] = FlightSegmentDto(
+                segmentId = "${raw.segId}-$originCode-$destCode",
+                marketingCarrier = raw.carrier,
+                flightNumber = "${raw.carrier}${adjustFlightNumberForRoute(originCode, destCode, raw.number, idx)}",
                 aircraftType = if (adjustedDuration > 240) "Boeing 787-9 Dreamliner" else "Boeing 737 MAX 8",
                 origin = originAirport,
                 destination = destAirport,
-                departureTimeIso = "${request.departureDate}T${depTime}:00",
-                arrivalTimeIso = "${request.departureDate}T${computeArrivalClock(depTime, adjustedDuration)}:00",
+                departureTimeIso = "${request.departureDate}T${raw.depTime}:00",
+                arrivalTimeIso = "${request.departureDate}T${computeArrivalClock(raw.depTime, adjustedDuration)}:00",
                 durationMinutes = adjustedDuration,
                 terminalOrigin = originAirport.defaultTerminal,
                 terminalDestination = destAirport.defaultTerminal
             )
         }
 
-        val routeScale = routePriceMultiplier(request.origin.uppercase(), request.destination.uppercase())
-        val offerElements = root.getElementsByTagName("Offer")
-        val offers = mutableListOf<FlightOfferDto>()
-
-        for (i in 0 until offerElements.length) {
-            val offerEl = offerElements.item(i) as Element
-            val baseOfferId = textOf(offerEl, "OfferID") ?: "OFFER-$i"
-            val segRef = textOf(offerEl, "PaxSegmentRefID") ?: continue
-            val segment = parsedSegments[segRef] ?: continue
-            val expiresAt = textOf(offerEl, "OfferExpirationTimeLimitDateTime") ?: "${request.departureDate}T23:59:00Z"
-            val seatsRemaining = textOf(offerEl, "SeatsRemaining")?.toIntOrNull() ?: 6
-            val carbonKg = ((textOf(offerEl, "CarbonKg")?.toIntOrNull() ?: 350) * routeScale).toInt().coerceAtLeast(65)
-
-            val offerItemNodes = offerEl.getElementsByTagName("OfferItem")
-            val fareOptions = mutableListOf<FareOptionDto>()
-            for (j in 0 until offerItemNodes.length) {
-                val itemEl = offerItemNodes.item(j) as Element
-                val cabin = CabinClass.valueOf(textOf(itemEl, "Cabin") ?: "ECONOMY")
-                if (request.cabinPreference != null && request.cabinPreference != cabin) continue
-
-                val baseOmr = (textOf(itemEl, "BaseAmount")?.toDoubleOrNull() ?: 120.0) * routeScale
-                val taxOmr = (textOf(itemEl, "TaxAmount")?.toDoubleOrNull() ?: 35.0) * (0.6 + 0.4 * routeScale)
-                val paxCount = request.passengers.coerceAtLeast(1)
-                val totalOmr = (baseOmr + taxOmr) * paxCount
-                val changeOmr = textOf(itemEl, "ChangeFee")?.toDoubleOrNull() ?: 25.0
-
-                val familyCode = FareFamilyCode.valueOf(textOf(itemEl, "FareFamilyCode") ?: "ECONOMY_SAVER")
-                fareOptions.add(
+        val offers = template.offers.mapNotNull { offer ->
+            val segment = projectedSegments[offer.segRef] ?: return@mapNotNull null
+            val fareOptions = offer.items
+                .filter { request.cabinPreference == null || request.cabinPreference == it.cabin }
+                .map { item ->
+                    val base = item.baseOmr * routeScale
+                    val tax = item.taxOmr * (0.6 + 0.4 * routeScale)
                     FareOptionDto(
-                        offerItemId = "${textOf(itemEl, "OfferItemID")}-${request.origin}-${request.destination}",
-                        familyCode = familyCode,
-                        familyNameEn = textOf(itemEl, "FareFamilyNameEn") ?: familyCode.name,
-                        familyNameAr = textOf(itemEl, "FareFamilyNameAr") ?: familyCode.name,
-                        cabin = cabin,
-                        baseFare = AirportCatalog.convertFromOmr(baseOmr * paxCount, request.currency),
-                        taxes = AirportCatalog.convertFromOmr(taxOmr * paxCount, request.currency),
-                        totalAmount = AirportCatalog.convertFromOmr(totalOmr, request.currency),
+                        offerItemId = "${item.offerItemId}-$originCode-$destCode",
+                        familyCode = item.familyCode,
+                        familyNameEn = item.familyNameEn,
+                        familyNameAr = item.familyNameAr,
+                        cabin = item.cabin,
+                        baseFare = AirportCatalog.convertFromOmr(base * paxCount, request.currency),
+                        taxes = AirportCatalog.convertFromOmr(tax * paxCount, request.currency),
+                        totalAmount = AirportCatalog.convertFromOmr((base + tax) * paxCount, request.currency),
                         currency = request.currency,
-                        milesRequired = ((textOf(itemEl, "MilesRequired")?.toIntOrNull() ?: 20000) * routeScale * paxCount).toInt(),
-                        milesEarned = ((textOf(itemEl, "MilesEarned")?.toIntOrNull() ?: 1500) * routeScale * paxCount).toInt(),
-                        checkedBaggageKg = textOf(itemEl, "CheckedBaggageKg")?.toIntOrNull() ?: 20,
-                        cabinBaggageKg = textOf(itemEl, "CabinBaggageKg")?.toIntOrNull() ?: 7,
-                        refundable = textOf(itemEl, "Refundable")?.toBooleanStrictOrNull() ?: false,
-                        changeFee = AirportCatalog.convertFromOmr(changeOmr, request.currency),
-                        loungeIncluded = textOf(itemEl, "LoungeIncluded")?.toBooleanStrictOrNull() ?: false,
-                        seatSelectionFree = textOf(itemEl, "SeatSelectionFree")?.toBooleanStrictOrNull() ?: false
+                        milesRequired = (item.milesRequired * routeScale * paxCount).toInt(),
+                        milesEarned = (item.milesEarned * routeScale * paxCount).toInt(),
+                        checkedBaggageKg = item.checkedBaggageKg,
+                        cabinBaggageKg = item.cabinBaggageKg,
+                        refundable = item.refundable,
+                        changeFee = AirportCatalog.convertFromOmr(item.changeOmr, request.currency),
+                        loungeIncluded = item.loungeIncluded,
+                        seatSelectionFree = item.seatSelectionFree
                     )
-                )
-            }
-
-            if (fareOptions.isNotEmpty()) {
-                offers.add(
-                    FlightOfferDto(
-                        offerId = "${baseOfferId}-${request.origin.uppercase()}-${request.destination.uppercase()}",
-                        shoppingResponseId = shoppingResponseId,
-                        expiresAtIso = expiresAt,
-                        segments = listOf(segment),
-                        fareOptions = fareOptions,
-                        co2Kg = carbonKg,
-                        seatsRemaining = seatsRemaining
-                    )
-                )
-            }
+                }
+            if (fareOptions.isEmpty()) return@mapNotNull null
+            FlightOfferDto(
+                offerId = "${offer.offerId}-$originCode-$destCode",
+                shoppingResponseId = template.shoppingResponseId,
+                expiresAtIso = offer.expiresAt,
+                segments = listOf(segment),
+                fareOptions = fareOptions,
+                co2Kg = (offer.carbonKg * routeScale).toInt().coerceAtLeast(65),
+                seatsRemaining = offer.seatsRemaining
+            )
         }
 
-        return ParsedShoppingResult(
-            shoppingResponseId = shoppingResponseId,
-            offers = offers
-        )
+        return ParsedShoppingResult(template.shoppingResponseId, offers)
     }
 
     fun parseSeatAvailabilityXml(
@@ -162,11 +180,102 @@ class AccelyaNdcXmlParser {
         occupiedOverrides: Set<String> = emptySet(),
         flightNumberOverride: String? = null
     ): ParsedSeatMap {
-        val doc = secureDocumentBuilderFactory()
-            .newDocumentBuilder()
-            .parse(xmlContent.byteInputStream())
+        val template = seatCache.computeIfAbsent(xmlContent.hashCode()) {
+            parseSeatTemplate(xmlContent)
+        }
+        val projectedCabins = template.cabins.map { deck ->
+            deck.copy(
+                rows = deck.rows.map { row ->
+                    row.copy(
+                        seats = row.seats.map { seat ->
+                            val status = if (seat.seatNumber in occupiedOverrides) {
+                                SeatAvailabilityStatus.OCCUPIED
+                            } else {
+                                seat.status
+                            }
+                            seat.copy(
+                                status = status,
+                                price = AirportCatalog.convertFromOmr(seat.price, currency),
+                                currency = currency
+                            )
+                        }
+                    )
+                }
+            )
+        }
+        return ParsedSeatMap(
+            flightNumber = flightNumberOverride ?: template.flightNumber,
+            aircraftType = template.aircraftType,
+            cabins = projectedCabins
+        )
+    }
+
+    private fun parseShoppingTemplate(xmlContent: String): ShoppingXmlTemplate {
+        val builder = threadLocalBuilder.get()
+        builder.reset()
+        val doc = builder.parse(xmlContent.byteInputStream())
         val root = doc.documentElement
-        val flightNumber = flightNumberOverride ?: textOf(root, "FlightNumber") ?: "PX101"
+        val shoppingResponseId = textOf(root, "ShoppingResponseID") ?: "FLX-SHOP-DYNAMIC"
+
+        val segmentElements = root.getElementsByTagName("PaxSegment")
+        val segments = linkedMapOf<String, RawSegmentTemplate>()
+        for (i in 0 until segmentElements.length) {
+            val segEl = segmentElements.item(i) as Element
+            val segId = textOf(segEl, "PaxSegmentID") ?: continue
+            segments[segId] = RawSegmentTemplate(
+                segId = segId,
+                carrier = textOf(segEl, "MarketingCarrierCode") ?: "PX",
+                number = textOf(segEl, "MarketingCarrierFlightNumberText") ?: "101",
+                depTime = textOf(segEl, "DepartureDateTime") ?: "08:15"
+            )
+        }
+
+        val offerElements = root.getElementsByTagName("Offer")
+        val offers = mutableListOf<RawOfferTemplate>()
+        for (i in 0 until offerElements.length) {
+            val offerEl = offerElements.item(i) as Element
+            val offerId = textOf(offerEl, "OfferID") ?: "OFFER-$i"
+            val segRef = textOf(offerEl, "PaxSegmentRefID") ?: continue
+            val expiresAt = textOf(offerEl, "OfferExpirationTimeLimitDateTime") ?: "2026-12-31T23:59:00Z"
+            val seatsRemaining = textOf(offerEl, "SeatsRemaining")?.toIntOrNull() ?: 6
+            val carbonKg = textOf(offerEl, "CarbonKg")?.toIntOrNull() ?: 350
+
+            val itemNodes = offerEl.getElementsByTagName("OfferItem")
+            val items = mutableListOf<RawFareTemplate>()
+            for (j in 0 until itemNodes.length) {
+                val itemEl = itemNodes.item(j) as Element
+                val familyCode = FareFamilyCode.valueOf(textOf(itemEl, "FareFamilyCode") ?: "ECONOMY_SAVER")
+                items.add(
+                    RawFareTemplate(
+                        offerItemId = textOf(itemEl, "OfferItemID") ?: "OI-$j",
+                        familyCode = familyCode,
+                        familyNameEn = textOf(itemEl, "FareFamilyNameEn") ?: familyCode.name,
+                        familyNameAr = textOf(itemEl, "FareFamilyNameAr") ?: familyCode.name,
+                        cabin = CabinClass.valueOf(textOf(itemEl, "Cabin") ?: "ECONOMY"),
+                        baseOmr = textOf(itemEl, "BaseAmount")?.toDoubleOrNull() ?: 120.0,
+                        taxOmr = textOf(itemEl, "TaxAmount")?.toDoubleOrNull() ?: 35.0,
+                        changeOmr = textOf(itemEl, "ChangeFee")?.toDoubleOrNull() ?: 25.0,
+                        milesRequired = textOf(itemEl, "MilesRequired")?.toIntOrNull() ?: 20000,
+                        milesEarned = textOf(itemEl, "MilesEarned")?.toIntOrNull() ?: 1500,
+                        checkedBaggageKg = textOf(itemEl, "CheckedBaggageKg")?.toIntOrNull() ?: 20,
+                        cabinBaggageKg = textOf(itemEl, "CabinBaggageKg")?.toIntOrNull() ?: 7,
+                        refundable = textOf(itemEl, "Refundable")?.toBooleanStrictOrNull() ?: false,
+                        loungeIncluded = textOf(itemEl, "LoungeIncluded")?.toBooleanStrictOrNull() ?: false,
+                        seatSelectionFree = textOf(itemEl, "SeatSelectionFree")?.toBooleanStrictOrNull() ?: false
+                    )
+                )
+            }
+            offers.add(RawOfferTemplate(offerId, segRef, expiresAt, seatsRemaining, carbonKg, items))
+        }
+        return ShoppingXmlTemplate(shoppingResponseId, segments, offers)
+    }
+
+    private fun parseSeatTemplate(xmlContent: String): SeatXmlTemplate {
+        val builder = threadLocalBuilder.get()
+        builder.reset()
+        val doc = builder.parse(xmlContent.byteInputStream())
+        val root = doc.documentElement
+        val flightNumber = textOf(root, "FlightNumber") ?: "PX101"
         val aircraftType = textOf(root, "AircraftType") ?: "Boeing 787-9 Dreamliner"
 
         val deckElements = root.getElementsByTagName("CabinDeck")
@@ -192,7 +301,6 @@ class AccelyaNdcXmlParser {
                     val seatId = seatEl.getAttribute("id")
                     val col = seatEl.getAttribute("col")
                     val baseStatus = SeatAvailabilityStatus.valueOf(seatEl.getAttribute("status"))
-                    val effectiveStatus = if (seatId in occupiedOverrides) SeatAvailabilityStatus.OCCUPIED else baseStatus
                     val chars = seatEl.getAttribute("chars")
                         .split(",")
                         .mapNotNull { raw -> raw.trim().takeIf { it.isNotEmpty() }?.let { SeatCharacteristic.valueOf(it) } }
@@ -204,10 +312,10 @@ class AccelyaNdcXmlParser {
                             row = rowNum,
                             column = col,
                             cabin = cabin,
-                            status = effectiveStatus,
+                            status = baseStatus,
                             characteristics = chars,
-                            price = AirportCatalog.convertFromOmr(priceOmr, currency),
-                            currency = currency
+                            price = priceOmr,
+                            currency = CurrencyCode.OMR
                         )
                     )
                 }
@@ -215,7 +323,7 @@ class AccelyaNdcXmlParser {
             }
             cabins.add(CabinDeckDto(cabin, cols, aisles, rows))
         }
-        return ParsedSeatMap(flightNumber, aircraftType, cabins)
+        return SeatXmlTemplate(flightNumber, aircraftType, cabins)
     }
 
     private fun textOf(parent: Element, tagName: String): String? {
@@ -226,13 +334,13 @@ class AccelyaNdcXmlParser {
 
     private fun estimateRouteDurationMinutes(origin: String, dest: String, index: Int): Int {
         val pair = setOf(origin, dest)
-        val base = when {
-            pair == setOf("MCT", "LHR") -> 470
-            pair == setOf("MCT", "DXB") -> 70
-            pair == setOf("MCT", "DOH") -> 95
-            pair == setOf("MCT", "RUH") -> 140
-            pair == setOf("MCT", "IST") -> 325
-            pair == setOf("MCT", "SLL") -> 100
+        val base = when (pair) {
+            setOf("MCT", "LHR") -> 470
+            setOf("MCT", "DXB") -> 70
+            setOf("MCT", "DOH") -> 95
+            setOf("MCT", "RUH") -> 140
+            setOf("MCT", "IST") -> 325
+            setOf("MCT", "SLL") -> 100
             else -> 210
         }
         return if (index == 0) base else (base - 5).coerceAtLeast(55)
@@ -240,13 +348,13 @@ class AccelyaNdcXmlParser {
 
     private fun routePriceMultiplier(origin: String, dest: String): Double {
         val pair = setOf(origin, dest)
-        return when {
-            pair == setOf("MCT", "LHR") -> 1.0
-            pair == setOf("MCT", "DXB") -> 0.28
-            pair == setOf("MCT", "DOH") -> 0.36
-            pair == setOf("MCT", "SLL") -> 0.24
-            pair == setOf("MCT", "RUH") -> 0.44
-            pair == setOf("MCT", "IST") -> 0.78
+        return when (pair) {
+            setOf("MCT", "LHR") -> 1.0
+            setOf("MCT", "DXB") -> 0.28
+            setOf("MCT", "DOH") -> 0.36
+            setOf("MCT", "SLL") -> 0.24
+            setOf("MCT", "RUH") -> 0.44
+            setOf("MCT", "IST") -> 0.78
             else -> 0.65
         }
     }
