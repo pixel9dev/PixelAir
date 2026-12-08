@@ -1,0 +1,24 @@
+# Gradle & IDE
+.gradle/
+build/
+**/build/
+*.iml
+.idea/
+local.properties
+*.hprof
+.cxx/
+
+# Keystores & Secrets
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log
+captures/
+*.apk
+*.aab
+*.ap_
