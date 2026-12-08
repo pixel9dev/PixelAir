@@ -2,23 +2,26 @@ package com.pixelair.presentation.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +30,7 @@ import com.pixelair.contract.*
 import com.pixelair.domain.AppLanguage
 import com.pixelair.presentation.components.InteractiveSeatMap
 import com.pixelair.presentation.i18n.AppStrings
+import com.pixelair.presentation.i18n.formatFlightDuration
 import com.pixelair.presentation.state.BookStage
 import com.pixelair.presentation.state.PixelAirStore
 import com.pixelair.presentation.state.PixelAirUiState
@@ -38,11 +42,16 @@ fun BookFlowRoot(
     strings: AppStrings,
     store: PixelAirStore
 ) {
-    when (state.bookStage) {
-        BookStage.SEARCH_AND_OFFERS -> SearchAndOffersStage(state, strings, store)
-        BookStage.SEAT_AND_ANCILLARIES -> SeatAndAncillariesStage(state, strings, store)
-        BookStage.CHECKOUT -> CheckoutStage(state, strings, store)
-        BookStage.CONFIRMED -> ConfirmedBookingStage(state, strings, store)
+    Column(modifier = Modifier.fillMaxSize()) {
+        BookingJourneyStepper(stage = state.bookStage, strings = strings)
+        Box(modifier = Modifier.weight(1f)) {
+            when (state.bookStage) {
+                BookStage.SEARCH_AND_OFFERS -> SearchAndOffersStage(state, strings, store)
+                BookStage.SEAT_AND_ANCILLARIES -> SeatAndAncillariesStage(state, strings, store)
+                BookStage.CHECKOUT -> CheckoutStage(state, strings, store)
+                BookStage.CONFIRMED -> ConfirmedBookingStage(state, strings, store)
+            }
+        }
     }
 
     state.pendingThreeDs?.let { challenge ->
@@ -84,6 +93,80 @@ fun BookFlowRoot(
 }
 
 @Composable
+private fun BookingJourneyStepper(stage: BookStage, strings: AppStrings) {
+    val activeIdx = when (stage) {
+        BookStage.SEARCH_AND_OFFERS -> 0
+        BookStage.SEAT_AND_ANCILLARIES -> 1
+        BookStage.CHECKOUT -> 2
+        BookStage.CONFIRMED -> 3
+    }
+    val labels = listOf(strings.stepSearch, strings.stepSeats, strings.stepPay, strings.stepDone)
+
+    Surface(
+        color = Color.White,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            labels.forEachIndexed { idx, label ->
+                val done = idx < activeIdx
+                val active = idx == activeIdx
+                val circleBg = when {
+                    done -> PixelAirColors.SuccessGreen
+                    active -> PixelAirColors.DeepTeal
+                    else -> Color(0xFFDCE4E8)
+                }
+                val textColor = when {
+                    done -> PixelAirColors.SuccessGreen
+                    active -> PixelAirColors.DeepTeal
+                    else -> PixelAirColors.TextSecondary
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(circleBg)
+                    ) {
+                        if (done) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        } else {
+                            Text(
+                                text = (idx + 1).toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (active) Color.White else PixelAirColors.TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = textColor,
+                        fontWeight = if (active || done) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SearchAndOffersStage(
     state: PixelAirUiState,
     strings: AppStrings,
@@ -98,7 +181,9 @@ private fun SearchAndOffersStage(
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("offers_list")
     ) {
         item {
             Card(
@@ -251,6 +336,11 @@ private fun SearchAndOffersStage(
             val seg = offer.segments.first()
             val originName = if (isAr) seg.origin.cityAr else seg.origin.cityEn
             val destName = if (isAr) seg.destination.cityAr else seg.destination.cityEn
+            val depClock = remember(seg.departureTimeIso) { seg.departureTimeIso.takeLast(8).take(5) }
+            val arrClock = remember(seg.arrivalTimeIso) { seg.arrivalTimeIso.takeLast(8).take(5) }
+            val durationLabel = remember(seg.durationMinutes, state.language) {
+                formatFlightDuration(seg.durationMinutes, state.language)
+            }
 
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -261,28 +351,17 @@ private fun SearchAndOffersStage(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Header: flight badge + CO2 + remaining seats
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = "${seg.flightNumber} • ${seg.aircraftType}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = PixelAirColors.DeepTeal
-                            )
-                            Text(
-                                text = "${seg.origin.code} ($originName) → ${seg.destination.code} ($destName)",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = PixelAirColors.TextPrimary
-                            )
-                            Text(
-                                text = "${seg.departureTimeIso.takeLast(8).take(5)} - ${seg.arrivalTimeIso.takeLast(8).take(5)} • ${seg.durationMinutes}m • ${strings.directFlight}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = PixelAirColors.TextSecondary
-                            )
-                        }
+                        Text(
+                            text = "${seg.flightNumber} • ${seg.aircraftType}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = PixelAirColors.DeepTeal
+                        )
                         Surface(
                             color = PixelAirColors.WarningBg,
                             shape = RoundedCornerShape(10.dp)
@@ -291,13 +370,39 @@ private fun SearchAndOffersStage(
                                 text = "${offer.seatsRemaining} ${strings.seatsLeft}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = PixelAirColors.WarningAmber,
+                                fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
 
+                    // Visual timeline row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PixelAirColors.SurfaceBg, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(depClock, style = MaterialTheme.typography.titleLarge, color = PixelAirColors.TextPrimary)
+                            Text("${seg.origin.code} · $originName", style = MaterialTheme.typography.labelSmall, color = PixelAirColors.TextSecondary)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(durationLabel, style = MaterialTheme.typography.labelSmall, color = PixelAirColors.DeepTeal, fontWeight = FontWeight.Bold)
+                            Text("━━ ✈ ━━", style = MaterialTheme.typography.labelSmall, color = PixelAirColors.CopperGold)
+                            Text("${strings.directFlight} • ${seg.terminalOrigin}→${seg.terminalDestination}", style = MaterialTheme.typography.labelSmall, color = PixelAirColors.TextSecondary)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(arrClock, style = MaterialTheme.typography.titleLarge, color = PixelAirColors.TextPrimary)
+                            Text("${seg.destination.code} · $destName", style = MaterialTheme.typography.labelSmall, color = PixelAirColors.TextSecondary)
+                        }
+                    }
+
                     offer.fareOptions.forEach { fare ->
                         val title = if (isAr) fare.familyNameAr else fare.familyNameEn
+                        val refundText = if (fare.refundable) strings.refundableLabel else strings.nonRefundableLabel
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = PixelAirColors.SurfaceBg,
@@ -316,7 +421,7 @@ private fun SearchAndOffersStage(
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(title, style = MaterialTheme.typography.titleMedium, color = PixelAirColors.TextPrimary)
                                     Text(
-                                        text = "${fare.checkedBaggageKg}kg Bag • +${fare.milesEarned} mi • ${if (fare.refundable) "Refundable" else "Non-ref"}",
+                                        text = "${fare.checkedBaggageKg}kg • +${fare.milesEarned} mi • $refundText",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = PixelAirColors.TextSecondary
                                     )
@@ -351,94 +456,121 @@ private fun SeatAndAncillariesStage(
 ) {
     val isAr = state.language == AppLanguage.AR
     val seatMap = state.seatMap
+    val fare = state.selectedFare
 
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    onClick = { store.backToSearch() },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.searchFlightsTitle)
-                }
-                Text(
-                    text = state.selectedSeatNumber?.let { "${strings.seatSelected}: $it" } ?: strings.seatAvailable,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = PixelAirColors.DeepTeal
-                )
-            }
-        }
-
-        if (seatMap != null) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.weight(1f)
+        ) {
             item {
-                InteractiveSeatMap(
-                    seatMap = seatMap,
-                    selectedSeatNumber = state.selectedSeatNumber,
-                    strings = strings,
-                    onSeatSelected = { store.selectSeat(it) }
-                )
-            }
-        }
-
-        item {
-            Text(
-                text = strings.ancillariesTitle,
-                style = MaterialTheme.typography.titleMedium,
-                color = PixelAirColors.DarkTeal,
-                modifier = Modifier.semantics { heading() }
-            )
-        }
-
-        items(state.availableAncillaries, key = { it.code }) { anc ->
-            val checked = anc.code in state.selectedAncillaryCodes
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (checked) PixelAirColors.SoftTealTint else Color.White,
-                border = BorderStroke(1.dp, if (checked) PixelAirColors.DeepTeal else PixelAirColors.OutlineSubtle),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { store.toggleAncillary(anc.code) }
-            ) {
                 Row(
-                    modifier = Modifier.padding(14.dp).defaultMinSize(minHeight = 48.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(if (isAr) anc.titleAr else anc.titleEn, style = MaterialTheme.typography.titleMedium)
-                        Text(if (isAr) anc.descriptionAr else anc.descriptionEn, style = MaterialTheme.typography.bodyMedium, color = PixelAirColors.TextSecondary)
+                    TextButton(
+                        onClick = { store.backToSearch() },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.searchFlightsTitle)
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = IataBcbpFormatter.formatCurrency(anc.price, anc.currency),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = PixelAirColors.DeepTeal
-                        )
-                        Checkbox(checked = checked, onCheckedChange = { store.toggleAncillary(anc.code) })
+                    Text(
+                        text = state.selectedSeatNumber?.let { "${strings.seatSelected}: $it" } ?: strings.seatAvailable,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PixelAirColors.DeepTeal
+                    )
+                }
+            }
+
+            if (seatMap != null) {
+                item {
+                    InteractiveSeatMap(
+                        seatMap = seatMap,
+                        selectedSeatNumber = state.selectedSeatNumber,
+                        strings = strings,
+                        onSeatSelected = { store.selectSeat(it) }
+                    )
+                }
+            }
+
+            item {
+                Text(
+                    text = strings.ancillariesTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = PixelAirColors.DarkTeal,
+                    modifier = Modifier.semantics { heading() }
+                )
+            }
+
+            items(state.availableAncillaries, key = { it.code }) { anc ->
+                val checked = anc.code in state.selectedAncillaryCodes
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (checked) PixelAirColors.SoftTealTint else Color.White,
+                    border = BorderStroke(1.dp, if (checked) PixelAirColors.DeepTeal else PixelAirColors.OutlineSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { store.toggleAncillary(anc.code) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp).defaultMinSize(minHeight = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (isAr) anc.titleAr else anc.titleEn, style = MaterialTheme.typography.titleMedium)
+                            Text(if (isAr) anc.descriptionAr else anc.descriptionEn, style = MaterialTheme.typography.bodyMedium, color = PixelAirColors.TextSecondary)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = IataBcbpFormatter.formatCurrency(anc.price, anc.currency),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = PixelAirColors.DeepTeal
+                            )
+                            Checkbox(checked = checked, onCheckedChange = { store.toggleAncillary(anc.code) })
+                        }
                     }
                 }
             }
         }
 
-        item {
-            Button(
-                onClick = { store.proceedToCheckout() },
+        // Sticky bottom summary & checkout CTA
+        Surface(
+            color = Color.White,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, PixelAirColors.OutlineSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(strings.reviewAndPriceCta)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = fare?.let { if (isAr) it.familyNameAr else it.familyNameEn } ?: "",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PixelAirColors.TextPrimary
+                    )
+                    Text(
+                        text = "${strings.seatLabel}: ${state.selectedSeatNumber ?: "Auto"} • +${state.selectedAncillaryCodes.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PixelAirColors.TextSecondary
+                    )
+                }
+                Button(
+                    onClick = { store.proceedToCheckout() },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(strings.reviewAndPriceCta)
+                }
             }
         }
     }
@@ -456,7 +588,9 @@ private fun CheckoutStage(
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("offers_list")
     ) {
         item {
             TextButton(
@@ -487,7 +621,7 @@ private fun CheckoutStage(
                     }
                     HorizontalDivider()
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Total", style = MaterialTheme.typography.titleMedium)
+                        Text(strings.totalLabel, style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = IataBcbpFormatter.formatCurrency(priced.totalAmount, priced.currency),
                             style = MaterialTheme.typography.titleLarge,
@@ -521,14 +655,14 @@ private fun CheckoutStage(
                         OutlinedTextField(
                             value = state.passengerInput.firstName,
                             onValueChange = { v -> store.updatePassenger { it.copy(firstName = v) } },
-                            label = { Text("First Name") },
+                            label = { Text(strings.firstNameLabel) },
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
                         OutlinedTextField(
                             value = state.passengerInput.lastName,
                             onValueChange = { v -> store.updatePassenger { it.copy(lastName = v) } },
-                            label = { Text("Last Name") },
+                            label = { Text(strings.lastNameLabel) },
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
@@ -536,7 +670,7 @@ private fun CheckoutStage(
                     OutlinedTextField(
                         value = state.passengerInput.passportNumber,
                         onValueChange = { v -> store.updatePassenger { it.copy(passportNumber = v) } },
-                        label = { Text("Passport / ID") },
+                        label = { Text(strings.passportLabel) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -592,7 +726,9 @@ private fun ConfirmedBookingStage(
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("offers_list")
     ) {
         item {
             Card(

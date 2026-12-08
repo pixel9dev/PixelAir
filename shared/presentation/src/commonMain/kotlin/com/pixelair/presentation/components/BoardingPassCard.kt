@@ -110,19 +110,19 @@ fun BoardingPassCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    PassMetric("Terminal", pass.terminal)
-                    PassMetric("Gate", pass.gate)
-                    PassMetric("Seat", pass.seatNumber)
-                    PassMetric("Seq", pass.sequenceNumber)
+                    PassMetric(strings.terminalLabel, pass.terminal)
+                    PassMetric(strings.gateLabel, pass.gate)
+                    PassMetric(strings.seatLabel, pass.seatNumber)
+                    PassMetric(strings.seqLabel, pass.sequenceNumber)
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    PassMetric("Group", pass.boardingGroup)
-                    PassMetric("e-Ticket", pass.eTicketNumber)
-                    PassMetric("Bag Tag", pass.bagTagNumber ?: "Carry-on")
+                    PassMetric(strings.groupLabel, pass.boardingGroup)
+                    PassMetric(strings.eTicketShortLabel, pass.eTicketNumber)
+                    PassMetric(strings.bagTagLabel, pass.bagTagNumber ?: strings.carryOnLabel)
                 }
 
                 HorizontalDivider(color = PixelAirColors.OutlineSubtle)

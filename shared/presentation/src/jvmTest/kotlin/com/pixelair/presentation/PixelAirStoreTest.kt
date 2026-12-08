@@ -6,6 +6,7 @@ import com.pixelair.database.OfflineBookingCache
 import com.pixelair.domain.*
 import com.pixelair.network.AirlineBookingRepositoryImpl
 import com.pixelair.network.PixelAirBffApiClient
+import com.pixelair.presentation.i18n.formatFlightDuration
 import com.pixelair.presentation.state.BookStage
 import com.pixelair.presentation.state.PixelAirStore
 import com.pixelair.presentation.state.PixelAirTab
@@ -28,12 +29,13 @@ class PixelAirStoreTest {
 
     @Test
     fun storeCompletesSearchSeatSelection3dsCheckoutAndRtlSwitch() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
         val cache = OfflineBookingCache(DatabaseDriverFactory(inMemory = true))
         val unreachableClient = PixelAirBffApiClient(engine = MockEngine { respondError(HttpStatusCode.ServiceUnavailable) })
-        val repo = AirlineBookingRepositoryImpl(unreachableClient, cache)
+        val repo = AirlineBookingRepositoryImpl(unreachableClient, cache, dispatcher = testDispatcher)
         repo.setTransportMode(TransportMode.EMBEDDED_LOOPBACK)
 
-        val storeScope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        val storeScope = CoroutineScope(testDispatcher)
         val store = PixelAirStore(
             bookingRepository = repo,
             loyaltyRepository = repo,
@@ -95,6 +97,15 @@ class PixelAirStoreTest {
         store.performCheckIn(lastName = "Al Harthy", dgAccepted = true, bagCount = 1)
         advanceUntilIdle()
         assertNotNull(store.state.value.activeBoardingPass)
+
+        // Verify duration formatting & passenger form guard
+        assertEquals("7h 50m", formatFlightDuration(470, AppLanguage.EN))
+        assertEquals("7 س 50 د", formatFlightDuration(470, AppLanguage.AR))
+
+        store.updatePassenger { it.copy(firstName = "") }
+        store.startPaymentAuthorization()
+        assertEquals("INVALID_PASSENGER_FORM", store.state.value.error?.errorCode)
+
         storeScope.cancel()
     }
 }

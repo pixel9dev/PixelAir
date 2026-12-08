@@ -109,7 +109,7 @@ fun LoyaltyScreen(
                                 onClick = { store.signOutLoyalty() },
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
-                                Text("Sign Out", color = Color.White)
+                                Text(strings.signOutLabel, color = Color.White)
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

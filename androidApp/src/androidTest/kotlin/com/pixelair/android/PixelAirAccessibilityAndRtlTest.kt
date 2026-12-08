@@ -46,12 +46,14 @@ class PixelAirAccessibilityAndRtlTest {
         composeRule.onNodeWithText("EN").performClick()
         composeRule.onNodeWithText("Search Flights").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
 
-        // Wait for offers from loopback/live BFF, navigate to Seat Map, and assert 48dp seat target & semantics
-        composeRule.waitUntil(timeoutMillis = 8_000) {
-            composeRule.onAllNodesWithText("Economy Super Saver").fetchSemanticsNodes().isNotEmpty()
+        // Wait for offers to load (circuit-breaker + parallel bootstrap), scroll to Economy Super Saver, and open Seat Map
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("PX101", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("offers_list").performScrollToNode(hasText("Economy Super Saver"))
         composeRule.onAllNodesWithText("Economy Super Saver")[0].performClick()
 
+        // Assert WCAG 48dp seat target, semantic label, and sticky bar update
         composeRule.waitUntil(timeoutMillis = 8_000) {
             composeRule.onAllNodesWithContentDescription("Seat 12A", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -60,5 +62,7 @@ class PixelAirAccessibilityAndRtlTest {
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
             .performClick()
+
+        composeRule.onNodeWithText("Seat: 12A", substring = true).assertIsDisplayed()
     }
 }

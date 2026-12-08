@@ -215,7 +215,7 @@ fun TripsCheckInScreen(
                             OutlinedTextField(
                                 value = lastNameInput,
                                 onValueChange = { lastNameInput = it },
-                                label = { Text("Passenger Last Name") },
+                                label = { Text(strings.passengerLastNameLabel) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
